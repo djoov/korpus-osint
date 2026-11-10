@@ -14,7 +14,7 @@ Korpus is an investigative assistant, not an autonomous authority. Human users r
 - Privacy-respecting: collect only information that is lawful, relevant, and proportionate.
 
 ## Approved initial technology direction
-- Backend: Python 3.12, FastAPI, Pydantic.
+- Backend: Python 3.12, FastAPI, Pydantic, SQLAlchemy 2 + Alembic.
 - Frontend: React, Vite, TypeScript.
 - Database: PostgreSQL with pgvector.
 - Local AI runtime: Ollama.

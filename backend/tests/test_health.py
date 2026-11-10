@@ -19,4 +19,8 @@ def test_health_is_only_served_under_api_prefix(client: TestClient) -> None:
 
 
 def test_health_rejects_other_methods(client: TestClient) -> None:
-    assert client.post("/api/health").status_code == 405
+    response = client.post("/api/health", headers={"X-Korpus-Client": "test"})
+
+    assert response.status_code == 405
+    assert response.json()["error"]["code"] == "method_not_allowed"
+    assert response.headers["allow"] == "GET"

@@ -15,7 +15,7 @@ Phase 1 needs PostgreSQL; Phase 3 needs the pgvector extension in the same datab
 ## Decision
 1. **Only the database runs in Docker.** Backend, frontend, and Ollama keep running natively. Ollama in particular stays native for direct GPU access.
 2. A `compose.yaml` at the repository root defines one service, `db`, using the official pgvector image pinned to an exact tag: **`pgvector/pgvector:0.8.7-pg18-trixie`** (PostgreSQL 18, pgvector 0.8.7). Upgrades change the tag deliberately and are recorded in the changelog.
-3. **Loopback only:** the port is published as `127.0.0.1:${KORPUS_DB_PORT:-5432}:5432`, consistent with [ADR-0003](0003-mvp-without-authentication.md). The database is not reachable from the network.
+3. **Loopback only:** the port is published as `127.0.0.1:${KORPUS_DB_PORT:-5433}:5432` (default changed from 5432, see Amendment), consistent with [ADR-0003](0003-mvp-without-authentication.md). The database is not reachable from the network.
 4. **Persistence:** data lives in a named volume `korpus_pgdata`, mounted at `/var/lib/postgresql`. That is the mount point PostgreSQL 18 images expect; they keep data under a version-specific subdirectory. `docker compose down` keeps the data; `docker compose down -v` deletes it, and the docs must warn about that.
 5. **One configuration file:** the root `.env` (git-ignored, with a root `.env.example`) holds `KORPUS_DB_USER`, `KORPUS_DB_PASSWORD`, `KORPUS_DB_NAME`, and `KORPUS_DB_PORT`. Compose reads them for the container, and the backend reads the same variables to build its connection URL. The backend's settings file therefore moves from `backend/.env` to the root `.env`. There are no default passwords in `compose.yaml`: startup fails with a clear message if `KORPUS_DB_PASSWORD` is unset.
 6. **Health check:** `pg_isready` in Compose, so `docker compose up --wait` returns only when the database accepts connections.
@@ -36,3 +36,10 @@ Phase 1 needs PostgreSQL; Phase 3 needs the pgvector extension in the same datab
 - Phase 0 configuration changes: `backend/.env.example` is replaced by a root `.env.example`, and `Settings` reads the root `.env`.
 - Phase 1 adds the Python database stack: SQLAlchemy 2 (already approved), Alembic for migrations, and psycopg 3 as the driver. Their rationale is recorded in `DEVELOPMENT.md` when they are added.
 - Backups are out of scope for the MVP. The volume can be dumped with `pg_dump` when needed.
+
+## Amendment (2026-11-11, during implementation)
+The context above was wrong on one point: PostgreSQL **is** installed natively on the development machine. It runs as the Windows service `postgresql-x64-18` (EDB installer, auto-start) and listens on port 5432. The earlier check only looked for `psql` on `PATH`.
+
+The decision is unchanged, because that installation has no pgvector (`share/extension/vector.control` is absent) and the build-from-source problem remains. Two adjustments follow:
+- The default host port for the Korpus container is **5433**, so it never collides with a native PostgreSQL on 5432. `KORPUS_DB_PORT` still overrides it.
+- The native service is left untouched; Korpus does not use it.

@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 
 // The dev server forwards /api to the FastAPI backend, so the browser sees a single
 // origin and the backend needs no CORS configuration during development.
@@ -14,5 +14,10 @@ export default defineConfig({
     proxy: {
       "/api": { target: backendUrl, changeOrigin: false },
     },
+  },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
+    restoreMocks: true,
   },
 });

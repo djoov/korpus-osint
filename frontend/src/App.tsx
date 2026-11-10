@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link, Route, Routes } from "react-router";
 
 import { type BackendStatus, checkBackend } from "./api/health";
+import { CaseDetailPage } from "./pages/CaseDetailPage";
+import { CasesPage } from "./pages/CasesPage";
 
 function StatusLine({ status }: { status: BackendStatus }) {
   switch (status.state) {
@@ -15,6 +18,15 @@ function StatusLine({ status }: { status: BackendStatus }) {
     case "offline":
       return <span className="status status--offline">Backend unreachable: {status.reason}</span>;
   }
+}
+
+function NotFound() {
+  return (
+    <section>
+      <p>Page not found.</p>
+      <Link to="/">Back to cases</Link>
+    </section>
+  );
 }
 
 export default function App() {
@@ -36,18 +48,21 @@ export default function App() {
   return (
     <div className="shell">
       <header className="shell__header">
-        <h1>Korpus</h1>
+        <h1>
+          <Link to="/">Korpus</Link>
+        </h1>
         <p>Investigative intelligence workspace</p>
       </header>
       <main className="shell__main">
-        <p>
-          No cases yet. Case management arrives in Phase 1 (see{" "}
-          <code>docs/IMPLEMENTATION_PLAN.md</code>).
-        </p>
+        <Routes>
+          <Route path="/" element={<CasesPage />} />
+          <Route path="/cases/:caseId" element={<CaseDetailPage />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
       </main>
       <footer className="shell__footer">
         <StatusLine status={status} />
-        <button type="button" onClick={() => refresh()}>
+        <button type="button" className="secondary" onClick={() => refresh()}>
           Recheck
         </button>
       </footer>

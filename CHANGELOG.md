@@ -3,27 +3,46 @@
 All notable project changes should be documented here.
 
 ## [Unreleased]
-### Added
-- `.gitattributes` enforcing LF line endings.
+
+### Added — Phase 1, case management
+- Local PostgreSQL 18 + pgvector 0.8.7 via `compose.yaml` (loopback-only, named volume, health check).
+- Root `.env.example` shared by Docker Compose and the backend.
+- Database layer: SQLAlchemy 2 (sync) with psycopg 3, UTC session time zone, per-request sessions.
+- Alembic migrations; `0001` creates `investigation_case` with status, title-length, and archive-consistency constraints.
+- Case API: `POST/GET /api/cases`, `GET/PATCH /api/cases/{id}`, `POST /api/cases/{id}/archive|reopen`. Archived cases are read-only (`409 case_archived`).
+- Uniform error body `{"error": {"code", "message", "details"}}` for all errors, including `503 database_unavailable`.
+- ADR-0003 guards: Host-header check (DNS-rebinding defence), `X-Korpus-Client` required on state-changing requests (CSRF defence), startup refuses non-loopback bind unless `KORPUS_ALLOW_REMOTE=true`.
+- Frontend: case list with Active/Archived tabs, create form, case detail with edit, archive, and reopen; typed API client with timeout and error mapping; React Router.
+- Tests: backend case API, security guards, migrations round-trip and model drift, database outage; frontend Vitest + Testing Library tests.
+- `docs/API_CONVENTIONS.md`: paths, headers, PATCH semantics, paging, formats, error codes.
+
+### Added — documentation and decisions
+- ADR-0004 (Accepted): PostgreSQL 18 + pgvector 0.8.7 in Docker Compose, loopback-only, single root `.env`. Amended: native PostgreSQL exists on the dev machine, so the Korpus container defaults to port 5433.
 - ADR-0003: MVP without authentication, local-only, with Host-header and CSRF-header controls required from Phase 1.
-- ADR-0004 (Accepted): PostgreSQL 18 + pgvector 0.8.7 in Docker Compose, loopback-only, single root `.env`.
 - `docs/DATA_MODEL.md` (Accepted): Source vs Document distinction, provenance chain, tables per phase, decisions on open questions.
+- `.gitattributes` enforcing LF line endings.
 - Initial product and engineering documentation package.
 - Documentation workflow rules in `CLAUDE.md` (docs as primary reference, ADRs, changelog, feature status).
 - ADR process and index in `docs/adr/README.md`.
 - ADR-0001: backend uses Python 3.12 managed with uv.
-- Status markers (Planned / In progress / Implemented) in `docs/IMPLEMENTATION_PLAN.md`.
-- Phase 0 — repository foundation:
-  - Standalone git repository with `.gitignore` for secrets, virtual environments, and build output.
-  - Backend skeleton (`backend/`): FastAPI app factory, `KORPUS_*` settings with validation, `backend/.env.example`, loopback-only default bind.
-  - Structured JSON logging with secret-field redaction and ASCII-safe output.
-  - `GET /api/health` liveness endpoint.
-  - Frontend shell (`frontend/`): React + Vite + TypeScript (strict), backend status indicator, `/api` dev proxy.
-  - Backend tests for health, configuration, and logging (pytest), plus ruff lint/format.
-  - `docs/DEVELOPMENT.md` with setup, run, test, configuration, and dependency rationale.
 - ADR-0002: standalone repository, `backend/` + `frontend/` layout, pnpm, `/api` prefix with Vite dev proxy.
+- Status markers (Planned / In progress / Implemented) in `docs/IMPLEMENTATION_PLAN.md`.
+
+### Added — Phase 0, repository foundation
+- Standalone git repository with `.gitignore` for secrets, virtual environments, and build output.
+- Backend skeleton (`backend/`): FastAPI app factory, `KORPUS_*` settings with validation, loopback-only default bind.
+- Structured JSON logging with secret-field redaction and ASCII-safe output.
+- `GET /api/health` liveness endpoint.
+- Frontend shell (`frontend/`): React + Vite + TypeScript (strict), backend status indicator, `/api` dev proxy.
+- Backend tests for health, configuration, and logging (pytest), plus ruff lint/format.
+- `docs/DEVELOPMENT.md` with setup, run, test, configuration, and dependency rationale.
 
 ### Changed
-- `CLAUDE.md` and `docs/TECH_STACK.md` list uv as the Python tooling.
-- `docs/TECH_STACK.md` lists pnpm as the frontend tooling.
-- Phase 0 marked Implemented in `docs/IMPLEMENTATION_PLAN.md`; README shows current development status.
+- Backend settings file moved from `backend/.env` to the repository-root `.env` (ADR-0004); `KORPUS_DB_PASSWORD` is now required.
+- `POST`/`PUT`/`PATCH`/`DELETE` without `X-Korpus-Client` now return `403`, including on routes that do not exist.
+- A non-loopback `KORPUS_HOST` now stops startup instead of only logging a warning.
+- `CLAUDE.md` approved stack lists SQLAlchemy 2 + Alembic; `docs/TECH_STACK.md` lists Alembic, psycopg 3, React Router, Vitest, uv, and pnpm.
+- Phases 0 and 1 marked Implemented in `docs/IMPLEMENTATION_PLAN.md`; README shows current status and quick start with Docker.
+
+### Removed
+- `backend/.env.example` (replaced by the root `.env.example`).

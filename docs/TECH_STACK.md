@@ -8,17 +8,21 @@
 | Python tooling | uv | Python 3.12 install, dependencies, lockfile ([ADR-0001](adr/0001-python-toolchain-uv.md)) |
 | Backend | FastAPI | REST API and orchestration |
 | Validation | Pydantic | Request/response schemas |
-| ORM | SQLAlchemy | Relational persistence |
+| ORM | SQLAlchemy 2 (sync) | Relational persistence |
+| Migrations | Alembic | Schema migrations ([ADR-0004](adr/0004-local-postgres-pgvector-docker-compose.md)) |
+| Database driver | psycopg 3 | PostgreSQL access from SQLAlchemy |
 | Frontend | React + Vite | Web application |
 | Frontend language | TypeScript | Type-safe UI |
+| Routing | React Router | Frontend pages |
 | Frontend tooling | pnpm | Frontend dependencies and lockfile ([ADR-0002](adr/0002-repository-layout-and-dev-topology.md)) |
-| Database | PostgreSQL | Cases, sources, metadata, findings |
+| Database | PostgreSQL 18 (Docker, local dev) | Cases, sources, metadata, findings |
 | Vector search | pgvector | Embedding storage and similarity search |
 | Local model runtime | Ollama | Local inference |
 | Embedding | BGE-M3 | Text embeddings |
 | Local LLM | Gemma 3 4B | Local answer generation |
 | Graph analysis | NetworkX | Initial entity relationship analysis |
 | Tests | pytest | Backend tests |
+| Frontend tests | Vitest + Testing Library | Component and API-client tests |
 
 ## Model integration
 Use provider adapters so model choices can change without rewriting RAG services.

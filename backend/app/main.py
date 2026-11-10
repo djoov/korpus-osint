@@ -1,11 +1,18 @@
 """FastAPI application factory."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app import __version__
 from app.api import health
+from app.api.errors import register_error_handlers
+from app.cases.router import router as cases_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
+from app.core.security import install_request_guards
+from app.db.session import build_engine, build_session_factory
 
 API_PREFIX = "/api"
 
@@ -13,6 +20,20 @@ API_PREFIX = "/api"
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
-    app = FastAPI(title="Korpus API", version=__version__)
+    engine = build_engine(settings)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        engine.dispose()
+
+    app = FastAPI(title="Korpus API", version=__version__, lifespan=lifespan)
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.session_factory = build_session_factory(engine)
+
+    register_error_handlers(app)
+    install_request_guards(app, settings.allowed_hosts)
     app.include_router(health.router, prefix=API_PREFIX)
+    app.include_router(cases_router, prefix=API_PREFIX)
     return app

@@ -1,0 +1,26 @@
+# Local development database (ADR-0004). Only PostgreSQL + pgvector runs here;
+# backend, frontend, and Ollama run natively. Values come from the root .env.
+name: korpus
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${KORPUS_DB_USER:-korpus}
+      POSTGRES_PASSWORD: ${KORPUS_DB_PASSWORD:?Set KORPUS_DB_PASSWORD in .env (copy .env.example)}
+      POSTGRES_DB: ${KORPUS_DB_NAME:-korpus}
+    ports:
+      # Loopback only (ADR-0003): not reachable from other machines.
+      - "127.0.0.1:${KORPUS_DB_PORT:-5433}:5432"
+    volumes:
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/18/docker.
+      - korpus_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  korpus_pgdata:

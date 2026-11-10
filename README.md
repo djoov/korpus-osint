@@ -28,19 +28,22 @@ See [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
 - [Technology stack](docs/TECH_STACK.md)
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Data model](docs/DATA_MODEL.md)
+- [API conventions](docs/API_CONVENTIONS.md)
 - [Development guide](docs/DEVELOPMENT.md): setup, running, tests, configuration
 - [Architecture decision records](docs/adr/README.md)
 
 ## Development status
-- **Implemented:** Phase 0, repository foundation (backend and frontend skeletons, configuration, structured logging, `/api/health`).
-- **Next:** Phase 1, case management. Before it starts, the data model and authentication model must be decided.
+- **Implemented:** Phase 0, repository foundation. Phase 1, case management: create, list, view, edit, archive, and reopen cases in the web UI, stored in PostgreSQL.
+- **Next:** Phase 2, source and document ingestion. Open decisions for it: file storage backend, background-job mechanism, fetch policy (SSRF, size limits, de-duplication).
 
 Per-phase status is tracked in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
 ## Quick start
 ```powershell
+# Once, from the repository root: copy .env.example to .env and set KORPUS_DB_PASSWORD
+docker compose up -d --wait                     # PostgreSQL + pgvector on 127.0.0.1:5433
 # Terminal 1, from the repository root
-cd backend;  uv sync; uv run python -m app     # http://127.0.0.1:8000
+cd backend;  uv sync; uv run alembic upgrade head; uv run python -m app     # http://127.0.0.1:8000
 # Terminal 2, from the repository root
 cd frontend; pnpm install --frozen-lockfile; pnpm run dev   # http://127.0.0.1:5173
 ```

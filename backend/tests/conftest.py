@@ -1,12 +1,22 @@
 import logging
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import OperationalError
 
 from app.core.config import Settings
+from app.core.security import CLIENT_HEADER
+from app.db.base import Base
 from app.main import create_app
 
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+BASE_URL = "http://127.0.0.1"  # an allowed Host (ADR-0003)
 _LOGGER_NAMES = ("", "uvicorn", "uvicorn.error", "uvicorn.access")
 
 
@@ -29,12 +39,86 @@ def _restore_logging() -> Iterator[None]:
         logger.propagate = propagate
 
 
+# --- Tests without a database ---------------------------------------------------
+
+
 @pytest.fixture
 def settings() -> Settings:
-    # Ignore any developer backend/.env so tests are reproducible.
-    return Settings(_env_file=None, env="test")
+    # Ignore the developer's .env so these tests are reproducible. The app never
+    # connects unless a route queries the database.
+    return Settings(_env_file=None, env="test", db_password="unused")
 
 
 @pytest.fixture
-def client(settings: Settings) -> TestClient:
-    return TestClient(create_app(settings))
+def client(settings: Settings) -> Iterator[TestClient]:
+    with TestClient(create_app(settings), base_url=BASE_URL) as c:
+        yield c
+
+
+# --- Tests with the PostgreSQL test database --------------------------------------
+
+
+@pytest.fixture(scope="session")
+def db_settings() -> Settings:
+    """Real connection settings from .env, pointed at the <db_name>_test database."""
+    try:
+        base = Settings(env="test", log_level="WARNING")
+    except ValidationError:
+        pytest.fail(
+            "KORPUS_DB_PASSWORD is not set. Copy .env.example to .env (docs/DEVELOPMENT.md)."
+        )
+    return base.model_copy(update={"db_name": base.test_db_name})
+
+
+def _ensure_test_database(settings: Settings) -> None:
+    main_db = settings.db_name.removesuffix("_test")
+    admin = create_engine(settings.database_url(main_db), isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            exists = conn.scalar(
+                text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": settings.db_name}
+            )
+            if not exists:
+                # db_name is validated as a plain identifier in Settings.
+                conn.execute(text(f'CREATE DATABASE "{settings.db_name}"'))
+    except OperationalError:
+        pytest.fail(
+            f"PostgreSQL is not reachable at {settings.db_host}:{settings.db_port}. "
+            "Start it with: docker compose up -d --wait"
+        )
+    finally:
+        admin.dispose()
+
+
+def run_migrations(engine: Engine, revision: str = "head", downgrade: bool = False) -> None:
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    with engine.begin() as conn:
+        config.attributes["connection"] = conn
+        if downgrade:
+            command.downgrade(config, revision)
+        else:
+            command.upgrade(config, revision)
+
+
+@pytest.fixture(scope="session")
+def db_engine(db_settings: Settings) -> Iterator[Engine]:
+    assert db_settings.db_name.endswith("_test"), "refusing to reset a non-test database"
+    _ensure_test_database(db_settings)
+    engine = create_engine(db_settings.database_url())
+    with engine.begin() as conn:  # start every run from an empty schema
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
+    run_migrations(engine)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def db_client(db_settings: Settings, db_engine: Engine) -> Iterator[TestClient]:
+    """Client against the test database, with the client header set. Tables are emptied after."""
+    app = create_app(db_settings)
+    with TestClient(app, base_url=BASE_URL, headers={CLIENT_HEADER: "test"}) as c:
+        yield c
+    tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
+    with db_engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {tables} CASCADE"))

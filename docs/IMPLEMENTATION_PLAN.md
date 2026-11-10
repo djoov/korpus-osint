@@ -27,9 +27,9 @@ Exit criteria:
 - No secrets are committed.
 
 ## Phase 1 — Case management
-Status: Planned
+Status: Implemented (2026-11-11). Decisions: ADR-0003, ADR-0004, `DATA_MODEL.md` §5.1, `API_CONVENTIONS.md`.
 
-Prerequisites: `DATA_MODEL.md` (Accepted); ADR for running PostgreSQL + pgvector locally. Security controls from ADR-0003 ship with the first state-changing endpoint.
+Verification: case create/list/view/edit/archive/reopen work through the UI's API path (Vite proxy → backend → PostgreSQL); 89 backend tests and 12 frontend tests pass; ADR-0003 guards (Host check, client header, bind refusal) are tested; migrations round-trip and match the models.
 
 Deliverables:
 - Database connection and migrations.

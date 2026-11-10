@@ -2,7 +2,7 @@
 
 - Status: **Accepted** (2026-11-11). Changing an accepted part needs project-owner approval. §5.7 and §5.8 are sketches, to be refined before their phase.
 - Scope: logical model for PostgreSQL + pgvector. Column types are indicative; the migrations are the final schema.
-- Implemented so far: nothing. Each table lists the phase that introduces it.
+- Implemented so far: `investigation_case` (Phase 1, migration `0001`). Each table lists the phase that introduces it.
 
 ## 1. Design goals
 1. **Unbroken provenance.** Every answer, claim, event, and relationship traces back through chunk → document → source → case, down to a character span where possible.
@@ -49,12 +49,12 @@ erDiagram
 
 | Table | Group | Phase | Status |
 |---|---|---|---|
-| `investigation_case` | workspace | 1 | Proposed |
-| `source` | source material | 2 | Proposed |
-| `document` | source material | 2 | Proposed |
-| `chunk` | source material (derived, verbatim) | 3 | Proposed |
-| `chunk_embedding` | index | 3 | Proposed |
-| `inquiry`, `inquiry_context` | analysis | 4 | Proposed |
+| `investigation_case` | workspace | 1 | Implemented |
+| `source` | source material | 2 | Planned |
+| `document` | source material | 2 | Planned |
+| `chunk` | source material (derived, verbatim) | 3 | Planned |
+| `chunk_embedding` | index | 3 | Planned |
+| `inquiry`, `inquiry_context` | analysis | 4 | Planned |
 | `entity`, `claim`, `event`, `relationship`, `evidence_span` + link tables | analysis | 6 | Sketch, refined before Phase 6 |
 | `note` | analysis (human) | unscheduled | Sketch |
 
@@ -83,7 +83,7 @@ A discovery result (GDELT or RSS search hit) is **not** a source. It becomes one
 | `created_at`, `updated_at` | timestamptz | |
 | `archived_at` | timestamptz, null | set when archived, cleared when reopened |
 
-Archived cases are read-only for ingestion and chat but stay viewable. Reopening sets `status = active`.
+Archived cases are read-only (no edits, ingestion, or chat) but stay viewable. Reopening sets `status = active`. The database enforces the status values, the title length, and that `archived_at` is set exactly when the status is `archived`.
 
 ### 5.2 `source` (Phase 2)
 | Column | Type | Notes |

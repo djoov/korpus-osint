@@ -3,34 +3,76 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import Settings
+from app.core.config import ENV_FILE, Settings
+
+_VARS = (
+    "KORPUS_ENV",
+    "KORPUS_LOG_LEVEL",
+    "KORPUS_HOST",
+    "KORPUS_PORT",
+    "KORPUS_ALLOW_REMOTE",
+    "KORPUS_DB_HOST",
+    "KORPUS_DB_PORT",
+    "KORPUS_DB_USER",
+    "KORPUS_DB_PASSWORD",
+    "KORPUS_DB_NAME",
+)
 
 
-def test_defaults_bind_to_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("KORPUS_ENV", "KORPUS_LOG_LEVEL", "KORPUS_HOST", "KORPUS_PORT"):
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in _VARS:
         monkeypatch.delenv(name, raising=False)
 
-    settings = Settings(_env_file=None)
+
+def test_env_file_is_repository_root() -> None:
+    assert ENV_FILE.name == ".env"
+    assert (ENV_FILE.parent / "compose.yaml").is_file()
+
+
+def test_defaults_bind_to_loopback() -> None:
+    settings = Settings(_env_file=None, db_password="pw")
 
     assert settings.env == "development"
     assert settings.log_level == "INFO"
     assert settings.host == "127.0.0.1"
     assert settings.port == 8000
+    assert settings.allow_remote is False
+    assert settings.allowed_hosts == ["127.0.0.1", "localhost", "::1"]
+    assert (settings.db_host, settings.db_port, settings.db_name) == ("127.0.0.1", 5433, "korpus")
+
+
+def test_database_password_is_required() -> None:
+    with pytest.raises(ValidationError, match="db_password"):
+        Settings(_env_file=None)
+
+
+def test_database_url_never_shows_password_by_default() -> None:
+    settings = Settings(_env_file=None, db_password="s3cret-value")
+
+    url = settings.database_url()
+    assert str(url) == "postgresql+psycopg://korpus:***@127.0.0.1:5433/korpus"
+    assert "s3cret-value" not in repr(settings)
+    assert url.password == "s3cret-value"
+    assert settings.database_url("other").database == "other"
+    assert settings.test_db_name == "korpus_test"
 
 
 def test_reads_prefixed_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KORPUS_LOG_LEVEL", "DEBUG")
     monkeypatch.setenv("KORPUS_PORT", "9001")
+    monkeypatch.setenv("KORPUS_DB_PASSWORD", "from-env")
 
     settings = Settings(_env_file=None)
 
     assert settings.log_level == "DEBUG"
     assert settings.port == 9001
+    assert settings.db_password.get_secret_value() == "from-env"
 
 
 def test_reads_env_file(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
-    env_file.write_text("KORPUS_ENV=production\n", encoding="utf-8")
+    env_file.write_text("KORPUS_ENV=production\nKORPUS_DB_PASSWORD=x\n", encoding="utf-8")
 
     assert Settings(_env_file=env_file).env == "production"
 
@@ -43,10 +85,13 @@ def test_reads_env_file(tmp_path: Path) -> None:
         ("KORPUS_PORT", "0"),
         ("KORPUS_PORT", "70000"),
         ("KORPUS_PORT", "abc"),
+        ("KORPUS_DB_PORT", "0"),
+        ("KORPUS_DB_NAME", 'korpus"; DROP DATABASE x; --'),
+        ("KORPUS_DB_NAME", "1starts_with_digit"),
     ],
 )
 def test_rejects_invalid_values(monkeypatch: pytest.MonkeyPatch, name: str, value: str) -> None:
     monkeypatch.setenv(name, value)
 
     with pytest.raises(ValidationError):
-        Settings(_env_file=None)
+        Settings(_env_file=None, db_password="pw")

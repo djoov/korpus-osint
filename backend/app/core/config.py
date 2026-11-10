@@ -1,17 +1,30 @@
-"""Application settings loaded from environment variables and an optional `.env` file."""
+"""Application settings loaded from environment variables and the repository-root `.env`."""
 
+import ipaddress
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
 
-# backend/.env, independent of the current working directory.
-ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+# Repository-root .env, shared with Docker Compose (ADR-0004).
+ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 Environment = Literal["development", "test", "production"]
+
+LOOPBACK_HOSTNAMES = ("127.0.0.1", "localhost", "::1")
+
+
+def is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class Settings(BaseSettings):
@@ -26,12 +39,42 @@ class Settings(BaseSettings):
 
     env: Environment = "development"
     log_level: LogLevel = "INFO"
-    # Loopback by default: there is no authentication yet, so the API must not be
-    # reachable from other machines unless someone opts in explicitly.
+    # Loopback by default: there is no authentication (ADR-0003).
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
+    # Binding to a non-loopback address is refused unless this is set explicitly.
+    allow_remote: bool = False
+
+    db_host: str = "127.0.0.1"
+    db_port: int = Field(default=5433, ge=1, le=65535)
+    db_user: str = "korpus"
+    db_password: SecretStr
+    db_name: str = Field(default="korpus", pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+    db_connect_timeout_s: int = Field(default=5, ge=1, le=60)
+
+    @property
+    def allowed_hosts(self) -> list[str]:
+        """Accepted `Host` header names (DNS-rebinding defence, ADR-0003)."""
+        hosts = list(LOOPBACK_HOSTNAMES)
+        if self.allow_remote and self.host not in hosts:
+            hosts.append(self.host)
+        return hosts
+
+    def database_url(self, database: str | None = None) -> URL:
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.db_user,
+            password=self.db_password.get_secret_value(),
+            host=self.db_host,
+            port=self.db_port,
+            database=database or self.db_name,
+        )
+
+    @property
+    def test_db_name(self) -> str:
+        return f"{self.db_name}_test"
 
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings()  # type: ignore[call-arg]  # required fields come from the environment
