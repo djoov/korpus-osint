@@ -1,0 +1,145 @@
+# Implementation Plan — Korpus
+
+## Status legend
+Each phase is marked `Planned`, `In progress`, or `Implemented`. Update the marker in the same change as the code. A phase is `Implemented` only when all of its exit criteria are met.
+
+## Working method
+Build one vertical slice at a time. Each phase must leave the application runnable and testable. Do not start the next phase while the current phase has unresolved critical failures.
+
+## Phase 0 — Repository foundation
+Status: Implemented (2026-11-11). Setup and commands: `DEVELOPMENT.md`. Decisions: ADR-0001, ADR-0002.
+
+Verification: backend starts with `uv run python -m app`, frontend starts with `pnpm run dev`, `GET /api/health` responds directly and through the Vite proxy, 22 backend tests pass, and `.env` files are git-ignored (only `.env.example` is tracked).
+
+Deliverables:
+- Repository and directory structure.
+- Backend and frontend skeleton.
+- Configuration management.
+- `.env.example`.
+- Health-check endpoint.
+- Basic frontend shell.
+- Test commands documented.
+
+Exit criteria:
+- Backend starts locally.
+- Frontend starts locally.
+- Health endpoint responds.
+- No secrets are committed.
+
+## Phase 1 — Case management
+Status: Planned
+
+Deliverables:
+- Database connection and migrations.
+- Case model and schemas.
+- Case CRUD endpoints.
+- Basic case dashboard and detail page.
+
+Exit criteria:
+- User can create, view, update, and archive a case.
+- Tests cover core case operations.
+
+## Phase 2 — Source and document ingestion
+Status: Planned
+
+Deliverables:
+- Manual URL submission.
+- Initial RSS ingestion.
+- PDF/TXT upload.
+- Source metadata model.
+- Fetching limits, timeouts, and error states.
+- Content hashing where appropriate.
+
+Exit criteria:
+- Source records preserve URL and collection time.
+- Failed ingestion is visible.
+- Duplicate handling is defined and tested.
+
+## Phase 3 — RAG indexing
+Status: Planned
+
+Deliverables:
+- Text extraction.
+- Chunking strategy.
+- Ollama BGE-M3 embedding adapter.
+- pgvector schema and persistence.
+- Indexing status and structured logs.
+
+Exit criteria:
+- A document can be indexed.
+- Embedding dimensions are validated.
+- Chunks remain linked to their source/document.
+
+## Phase 4 — Retrieval and investigation chat
+Status: Planned
+
+Deliverables:
+- Case-scoped semantic retrieval.
+- Ollama Gemma 3 4B adapter.
+- Prompt/context assembly.
+- Source-grounded answers and citations.
+- Insufficient-evidence behavior.
+
+Exit criteria:
+- Questions retrieve relevant chunks.
+- Answers cite actual retrieved sources.
+- No fabricated source references.
+
+## Phase 5 — OSINT discovery
+Status: Planned
+
+Deliverables:
+- GDELT adapter after API behavior is validated.
+- RSS feed registry and adapter.
+- Wikidata lookup adapter.
+- Source registry and per-provider rate limits.
+- Collection logs and provenance.
+
+Exit criteria:
+- User can discover and add sources to a case.
+- Provider failures do not break the whole case workflow.
+- Source attribution is preserved.
+
+## Phase 6 — Intelligence processing
+Status: Planned
+
+Deliverables:
+- Candidate entity extraction.
+- Candidate claim extraction.
+- Event extraction and timeline.
+- Candidate relationship extraction.
+- Human review state.
+- Basic NetworkX graph visualization.
+
+Exit criteria:
+- Every extracted item links to supporting source material.
+- Unreviewed machine output is clearly labeled.
+- Conflicting dates and claims remain visible.
+
+## Phase 7 — Reports and developer observability
+Status: Planned
+
+Deliverables:
+- Investigation report view/export.
+- Pipeline status UI.
+- Structured terminal logs.
+- Timing and error metrics.
+- Documentation and deployment guide.
+
+Exit criteria:
+- Report includes methodology, limitations, and source references.
+- Developer can inspect ingestion, embedding, retrieval, and generation stages.
+- Logs do not expose secrets or unnecessary personal data.
+
+## Task execution template
+For every task, record:
+- Goal.
+- Scope and non-goals.
+- Files/modules affected.
+- Acceptance criteria.
+- Tests to run.
+- Risks.
+- Documentation updates.
+
+## Change control
+Architecture changes require an ADR. Product requirement changes update PRD and MVP scope. Keep the changelog current.
