@@ -6,6 +6,7 @@ All notable project changes should be documented here.
 ### Added
 - `.gitattributes` enforcing LF line endings.
 - ADR-0003: MVP without authentication, local-only, with Host-header and CSRF-header controls required from Phase 1.
+- ADR-0004 (Accepted): PostgreSQL 18 + pgvector 0.8.7 in Docker Compose, loopback-only, single root `.env`.
 - `docs/DATA_MODEL.md` (Accepted): Source vs Document distinction, provenance chain, tables per phase, decisions on open questions.
 - Initial product and engineering documentation package.
 - Documentation workflow rules in `CLAUDE.md` (docs as primary reference, ADRs, changelog, feature status).
