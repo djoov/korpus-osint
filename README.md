@@ -27,6 +27,7 @@ See [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
 - [System architecture](docs/SYSTEM_ARCHITECTURE.md)
 - [Technology stack](docs/TECH_STACK.md)
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
+- [Data model](docs/DATA_MODEL.md)
 - [Development guide](docs/DEVELOPMENT.md): setup, running, tests, configuration
 - [Architecture decision records](docs/adr/README.md)
 

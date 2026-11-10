@@ -29,6 +29,8 @@ Exit criteria:
 ## Phase 1 — Case management
 Status: Planned
 
+Prerequisites: `DATA_MODEL.md` (Accepted); ADR for running PostgreSQL + pgvector locally. Security controls from ADR-0003 ship with the first state-changing endpoint.
+
 Deliverables:
 - Database connection and migrations.
 - Case model and schemas.

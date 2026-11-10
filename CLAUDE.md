@@ -76,7 +76,7 @@ OSINT acquisition and RAG retrieval are separate pipelines.
 - Validate URLs and restrict server-side fetching to reduce SSRF risk.
 - Set timeouts, response-size limits, and content-type checks.
 - Sanitize rendered HTML and treat uploads as untrusted.
-- Enforce authorization on case and evidence endpoints.
+- Enforce authorization on case and evidence endpoints. MVP interim model: no login, loopback only, Host-header and CSRF-header checks (`docs/adr/0003-mvp-without-authentication.md`).
 - Never log API keys, tokens, or unnecessary personal data.
 - Document data sent to cloud providers and require explicit configuration.
 

@@ -16,7 +16,7 @@ Korpus uses a modular client-server architecture. The React frontend communicate
 ### Backend API (FastAPI)
 - API endpoints and validation.
 - Case and source management.
-- Authentication/authorization as implemented.
+- Authentication/authorization: none in the MVP; local-only with Host and CSRF-header checks (ADR-0003).
 - Orchestration of ingestion and analysis workflows.
 - Background task coordination when introduced.
 - Structured logging and error handling.

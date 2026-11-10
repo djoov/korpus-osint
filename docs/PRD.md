@@ -108,4 +108,7 @@ An individual investigator or researcher who needs to:
 - Tests cover case, ingestion, and retrieval workflows.
 
 ## Open decisions
-Authentication model, supported file formats, background task mechanism, file storage backend, and deployment target must be finalized during implementation.
+Supported file formats, background task mechanism, file storage backend, and deployment target must be finalized during implementation.
+
+Decided:
+- Authentication: none in the MVP; local single user on loopback, with browser-attack mitigations ([ADR-0003](adr/0003-mvp-without-authentication.md)).

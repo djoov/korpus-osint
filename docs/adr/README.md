@@ -15,6 +15,7 @@ An ADR records a significant architecture or technology decision: what was decid
 |---|---|---|---|
 | [0001](0001-python-toolchain-uv.md) | Python 3.12 managed with uv | Accepted | 2026-11-11 |
 | [0002](0002-repository-layout-and-dev-topology.md) | Repository layout and local development topology | Accepted | 2026-11-11 |
+| [0003](0003-mvp-without-authentication.md) | MVP runs without authentication, local-only | Accepted | 2026-11-11 |
 
 ## Template
 

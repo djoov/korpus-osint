@@ -4,6 +4,9 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 ### Added
+- `.gitattributes` enforcing LF line endings.
+- ADR-0003: MVP without authentication, local-only, with Host-header and CSRF-header controls required from Phase 1.
+- `docs/DATA_MODEL.md` (Accepted): Source vs Document distinction, provenance chain, tables per phase, decisions on open questions.
 - Initial product and engineering documentation package.
 - Documentation workflow rules in `CLAUDE.md` (docs as primary reference, ADRs, changelog, feature status).
 - ADR process and index in `docs/adr/README.md`.
