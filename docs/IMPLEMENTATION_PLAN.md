@@ -42,7 +42,20 @@ Exit criteria:
 - Tests cover core case operations.
 
 ## Phase 2 — Source and document ingestion
-Status: Planned
+Status: In progress
+
+Design (Accepted 2026-11-11): `FETCH_POLICY.md`, ADR-0005, ADR-0006, `DATA_MODEL.md` §5.9.
+
+Scope decisions: robots.txt is honored for every fetch, including manually submitted URLs; only ports 80/443; feeds are polled on demand (no schedule), at most the 50 newest entries per poll; downloading original files from the UI is deferred (the extracted-text viewer covers inspection).
+
+Milestones, each reviewed before the next starts:
+
+| Milestone | Scope | Status |
+|---|---|---|
+| 2A | Foundation: `source`, `document`, `ingestion_job` tables; blob store; job worker; source list/detail API and UI (read-only) | Planned |
+| 2B | Manual URL ingestion: safe fetcher, robots.txt, HTML and plain-text extraction, add-URL UI, extracted-text viewer | Planned |
+| 2C | PDF/TXT upload and parsing; PDFs reached by URL use the same parser | Planned |
+| 2D | RSS/Atom feeds: register, poll on demand (≤ 50 newest entries), collect articles | Planned |
 
 Deliverables:
 - Manual URL submission.

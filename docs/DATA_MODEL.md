@@ -57,6 +57,7 @@ erDiagram
 | `inquiry`, `inquiry_context` | analysis | 4 | Planned |
 | `entity`, `claim`, `event`, `relationship`, `evidence_span` + link tables | analysis | 6 | Sketch, refined before Phase 6 |
 | `note` | analysis (human) | unscheduled | Sketch |
+| `feed`, `ingestion_job`, `source.feed_id` | source acquisition / application | 2 | Planned (§5.9) |
 
 ## 4. Source vs Document
 
@@ -189,6 +190,37 @@ To be refined before Phase 6. These shared rules are fixed now because they come
 
 ### 5.8 `note` (unscheduled, sketch)
 FR-01 lists notes as case-owned, but no phase delivers them yet. Planned fields: `id`, `case_id`, `body`, `created_at`, `updated_at`. Notes are human analysis and never feed retrieval as source material.
+
+### 5.9 Phase 2 additions — **Accepted** (2026-11-11)
+These extend the accepted model without changing accepted columns.
+
+**a) New table `feed`** (Milestone 2D). The accepted model has RSS *items* as sources but nowhere to register the feed itself, its polling state, or HTTP caching headers.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `case_id` | uuid FK → investigation_case | |
+| `submitted_url`, `canonical_url`, `final_url` | text | same rules as `source` (`FETCH_POLICY.md` §9) |
+| `title`, `site_url` | text, null | from the feed document |
+| `status` | text | `active` \| `failed` (last poll failed; the user can poll again) |
+| `etag`, `last_modified` | text, null | for conditional GET (`304 Not Modified`) |
+| `last_polled_at`, `last_success_at` | timestamptz, null | |
+| `last_new_items`, `last_seen_items` | int, null | result of the last poll, shown in the UI |
+| `error_code`, `error_detail` | text, null | |
+| `created_at`, `updated_at` | timestamptz | |
+
+Constraint `UNIQUE (case_id, canonical_url)`.
+
+**b) New column `source.feed_id`** (uuid FK → feed, null): which feed produced an `rss_item` source.
+
+**c) New table `ingestion_job`**: the background-job queue, defined in [ADR-0006](adr/0006-postgres-job-queue-in-process-worker.md).
+
+**d) Conventions, no schema change:**
+- `source_type = web_page` for every manually submitted URL, including one that serves a PDF. The document's `content_type` says what the bytes are.
+- PDF text: pages are joined with a form feed (`\f`). Page *n* is the text between the (n−1)-th and n-th `\f`, so Phase 3 can derive `chunk.page_start`/`page_end` from offsets without a new column.
+- **Upload de-duplication:** uploading a file whose `content_sha256` matches an existing upload in the same case returns that existing source instead of creating a new one.
+- `source.status = captured` means the bytes were stored. Text extraction is tracked separately by `document.parse_status`, so a stored-but-unparseable file is visible as such.
+- `rss_item` sources take `title`, `author`, `published_at(_raw)` from the feed entry. The article page is fetched like a manual URL; metadata extracted from the page fills only fields the feed left empty.
 
 ## 6. Provenance chain, end to end
 

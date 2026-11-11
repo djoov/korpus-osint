@@ -4,6 +4,13 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 2 design
+- `docs/FETCH_POLICY.md` (Accepted): SSRF defence at connect time, redirects, limits, content types, robots.txt, retries, URL canonicalization, logging.
+- ADR-0005 (Accepted): local content-addressed file storage.
+- ADR-0006 (Accepted): PostgreSQL job table with an in-process worker.
+- `DATA_MODEL.md` §5.9 (Accepted): `feed` table, `source.feed_id`, `ingestion_job`, ingestion conventions.
+- Phase 2 milestone plan (2A–2D) in `docs/IMPLEMENTATION_PLAN.md`.
+
 ### Added — Phase 1, case management
 - Local PostgreSQL 18 + pgvector 0.8.7 via `compose.yaml` (loopback-only, named volume, health check).
 - Root `.env.example` shared by Docker Compose and the backend.

@@ -1,0 +1,90 @@
+# Fetch Policy — Korpus
+
+- Status: **Accepted** (2026-11-11). Implemented progressively in Phase 2 milestones 2B–2D.
+- Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, and articles linked from feeds. Later adapters (GDELT, Wikidata) must use the same fetcher.
+
+Fetched content and uploads are **untrusted input**. They are stored and parsed as data, never executed, rendered as HTML, or followed as instructions.
+
+## 1. Which URLs are accepted
+
+| Rule | Value | On violation |
+|---|---|---|
+| Scheme | `http`, `https` only | `422 url_not_allowed` (reason `scheme`) |
+| Credentials in URL (`user:pass@`) | rejected | `url_not_allowed` (`credentials`) |
+| Port | 80 and 443 only (default ports of the scheme) | `url_not_allowed` (`port`) |
+| Host | must be a DNS name or a public IP literal | `url_not_allowed` (`host`) |
+| Length | ≤ 2,048 characters | `422 validation_error` |
+| Internationalized hosts | converted to IDNA (punycode) before any check | |
+
+These checks run synchronously when the URL is submitted, so obvious mistakes fail immediately.
+
+## 2. Which addresses may be contacted (SSRF defence)
+
+An address is **blocked** if it is any of: loopback (`127.0.0.0/8`, `::1`), unspecified (`0.0.0.0`, `::`), private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), carrier-grade NAT (`100.64/10`), link-local (`169.254/16` including cloud metadata `169.254.169.254`, `fe80::/10`), multicast, reserved, broadcast, documentation/benchmark ranges, or an IPv4-mapped/compatible IPv6 form of any of these (`::ffff:127.0.0.1`). In code: Python `ipaddress` `is_global` must be true and `is_multicast` false.
+
+**Enforcement point: when the socket is opened, not only when the URL is checked.** The fetcher's network backend resolves the host, rejects the connection if *any* resolved address is blocked, and connects to the validated address. TLS still verifies the certificate and sends SNI for the original host name. This closes DNS rebinding (a name that resolves to a public address at check time and to `127.0.0.1` at connect time).
+
+- No HTTP proxy is used, and proxy environment variables are ignored (`trust_env=False`).
+- Blocked → error code `blocked_address`, never retried.
+
+## 3. Redirects
+- Followed manually, at most **5** hops. Each hop is re-checked against §1 and §2.
+- `https` → `http` downgrades are allowed only to the same host.
+- More hops → `too_many_redirects`. The final URL is stored as `source.final_url`.
+
+## 4. Limits
+
+| Limit | Value |
+|---|---|
+| Connect timeout | 5 s |
+| Read timeout (between bytes) | 15 s |
+| Total time per request | 30 s |
+| Max body, HTML / text | 10 MB |
+| Max body, PDF | 25 MB |
+| Max body, feed | 5 MB |
+
+The size limit is enforced while streaming the **decoded** body, so a compressed response cannot expand past it (decompression bombs). Exceeding it → `too_large`. All limits are settings with these defaults.
+
+## 5. Content types
+
+| Ingestion path | Accepted (after sniffing) |
+|---|---|
+| Manual URL, feed article | `text/html`, `application/xhtml+xml`, `text/plain`, `application/pdf` |
+| Feed URL | `application/rss+xml`, `application/atom+xml`, `application/xml`, `text/xml` |
+| Upload | `application/pdf`, `text/plain` |
+
+The declared `Content-Type` is not trusted alone. The body is sniffed: PDF must start with `%PDF-`; text must decode and contain no NUL bytes; HTML/XML must look like markup. A mismatch → `unsupported_content_type`.
+
+## 6. Request identity and state
+- `User-Agent: Korpus/<version> (local investigative research tool)`.
+- No cookies are sent or stored; every fetch uses a fresh client without a cookie jar. Browser cookies and sessions never reach the backend.
+- No `Authorization` or other credentials. Korpus does not fetch content behind logins or paywalls; a `401`/`403`/`402` is recorded as a failure, not worked around.
+- No JavaScript execution and no headless browser. Pages that need JavaScript to show content are captured as-is and may extract to `empty`.
+
+## 7. Respecting sources
+- **robots.txt** is checked for every fetch (cached per host for 1 hour). Disallowed → `blocked_by_robots`, not retried. If robots.txt cannot be fetched (4xx), fetching is allowed; on 5xx or timeout, the fetch is retried later.
+- **Politeness**: at most one request per host per second from the worker.
+- **`429` / `503`** honor `Retry-After` (capped at 1 hour) and count as transient.
+
+## 8. Errors and retries
+
+| Code | Meaning | Retried |
+|---|---|---|
+| `timeout`, `connection_error`, `http_5xx`, `http_429` | transient | yes, up to 3 attempts, backoff 30 s → 2 min → 10 min |
+| `blocked_address`, `url_not_allowed`, `blocked_by_robots` | policy | no |
+| `http_4xx` (e.g. `http_404`) | permanent | no |
+| `too_large`, `unsupported_content_type`, `too_many_redirects` | permanent | no |
+
+A user can always trigger **Retry** on a failed source.
+
+## 9. URL canonicalization (de-duplication key)
+`canonical_url` is derived from the submitted URL:
+1. Lowercase scheme and host; IDNA-encode the host; drop the default port.
+2. Drop the fragment (`#…`).
+3. Drop known tracking parameters: `utm_*`, `fbclid`, `gclid`, `mc_cid`, `mc_eid`, `igshid`, `ref_src`.
+4. Keep remaining query parameters in their original order. An empty path becomes `/`.
+
+Two submissions with the same canonical URL in the same case are the same source (`DATA_MODEL.md` §5.2). Redirect targets do not change the canonical URL.
+
+## 10. Logging
+Fetch logs record `source_id`, host, status code, bytes, content type, duration, and outcome. They **never** record query strings, full URLs, or response bodies, because query strings can carry tokens or personal data.

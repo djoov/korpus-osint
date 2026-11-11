@@ -17,6 +17,8 @@ An ADR records a significant architecture or technology decision: what was decid
 | [0002](0002-repository-layout-and-dev-topology.md) | Repository layout and local development topology | Accepted | 2026-11-11 |
 | [0003](0003-mvp-without-authentication.md) | MVP runs without authentication, local-only | Accepted | 2026-11-11 |
 | [0004](0004-local-postgres-pgvector-docker-compose.md) | Run PostgreSQL + pgvector locally with Docker Compose | Accepted | 2026-11-11 |
+| [0005](0005-local-content-addressed-file-storage.md) | Local content-addressed file storage | Accepted | 2026-11-11 |
+| [0006](0006-postgres-job-queue-in-process-worker.md) | PostgreSQL job table with an in-process worker | Accepted | 2026-11-11 |
 
 ## Template
 
