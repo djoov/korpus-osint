@@ -23,3 +23,6 @@ Thumbs.db
 
 # Local runtime output
 *.log
+
+# Stored originals (ADR-0005)
+data/

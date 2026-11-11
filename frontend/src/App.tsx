@@ -4,6 +4,7 @@ import { Link, Route, Routes } from "react-router";
 import { type BackendStatus, checkBackend } from "./api/health";
 import { CaseDetailPage } from "./pages/CaseDetailPage";
 import { CasesPage } from "./pages/CasesPage";
+import { SourceDetailPage } from "./pages/SourceDetailPage";
 
 function StatusLine({ status }: { status: BackendStatus }) {
   switch (status.state) {
@@ -57,6 +58,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<CasesPage />} />
           <Route path="/cases/:caseId" element={<CaseDetailPage />} />
+          <Route path="/cases/:caseId/sources/:sourceId" element={<SourceDetailPage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>

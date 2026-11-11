@@ -9,11 +9,13 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
 from app.core.security import CLIENT_HEADER
 from app.db.base import Base
 from app.main import create_app
+from app.storage.blobs import LocalBlobStore
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 BASE_URL = "http://127.0.0.1"  # an allowed Host (ADR-0003)
@@ -43,10 +45,16 @@ def _restore_logging() -> Iterator[None]:
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(tmp_path: Path) -> Settings:
     # Ignore the developer's .env so these tests are reproducible. The app never
-    # connects unless a route queries the database.
-    return Settings(_env_file=None, env="test", db_password="unused")
+    # connects unless a route queries the database. No worker threads in tests.
+    return Settings(
+        _env_file=None,
+        env="test",
+        db_password="unused",
+        worker_threads=0,
+        storage_dir=tmp_path / "storage",
+    )
 
 
 @pytest.fixture
@@ -59,7 +67,7 @@ def client(settings: Settings) -> Iterator[TestClient]:
 
 
 @pytest.fixture(scope="session")
-def db_settings() -> Settings:
+def db_settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     """Real connection settings from .env, pointed at the <db_name>_test database."""
     try:
         base = Settings(env="test", log_level="WARNING")
@@ -67,7 +75,13 @@ def db_settings() -> Settings:
         pytest.fail(
             "KORPUS_DB_PASSWORD is not set. Copy .env.example to .env (docs/DEVELOPMENT.md)."
         )
-    return base.model_copy(update={"db_name": base.test_db_name})
+    return base.model_copy(
+        update={
+            "db_name": base.test_db_name,
+            "worker_threads": 0,
+            "storage_dir": tmp_path_factory.mktemp("storage"),
+        }
+    )
 
 
 def _ensure_test_database(settings: Settings) -> None:
@@ -114,11 +128,33 @@ def db_engine(db_settings: Settings) -> Iterator[Engine]:
 
 
 @pytest.fixture
-def db_client(db_settings: Settings, db_engine: Engine) -> Iterator[TestClient]:
+def clean_db(db_engine: Engine) -> Iterator[Engine]:
+    """The test database engine; all tables are emptied after the test."""
+    yield db_engine
+    tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
+    with db_engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+
+
+@pytest.fixture
+def session_factory(clean_db: Engine) -> sessionmaker[Session]:
+    return sessionmaker(clean_db, expire_on_commit=False)
+
+
+@pytest.fixture
+def db_session(session_factory: sessionmaker[Session]) -> Iterator[Session]:
+    with session_factory() as session:
+        yield session
+
+
+@pytest.fixture
+def blobs(db_settings: Settings) -> LocalBlobStore:
+    return LocalBlobStore(db_settings.storage_dir)
+
+
+@pytest.fixture
+def db_client(db_settings: Settings, clean_db: Engine) -> Iterator[TestClient]:
     """Client against the test database, with the client header set. Tables are emptied after."""
     app = create_app(db_settings)
     with TestClient(app, base_url=BASE_URL, headers={CLIENT_HEADER: "test"}) as c:
         yield c
-    tables = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
-    with db_engine.begin() as conn:
-        conn.execute(text(f"TRUNCATE {tables} CASCADE"))

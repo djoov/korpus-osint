@@ -19,6 +19,8 @@ const base: Case = {
   archived_at: null,
 };
 
+const noSources = { items: [], total: 0, limit: 200, offset: 0 };
+
 function renderAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -60,6 +62,7 @@ describe("CasesPage", () => {
   it("creates a case with trimmed fields and opens it", async () => {
     const calls = mockFetch((call) => {
       if (call.method === "POST") return json({ ...base, title: "New case" }, 201);
+      if (call.url.endsWith("/sources?limit=200")) return json(noSources);
       if (call.url.startsWith("/api/cases/")) return json({ ...base, title: "New case" });
       return json({ items: [], total: 0, limit: 50, offset: 0 });
     });
@@ -81,8 +84,10 @@ describe("CasesPage", () => {
 
 describe("CaseDetailPage", () => {
   it("shows an archived case as read-only with a reopen action", async () => {
-    mockFetch(() =>
-      json({ ...base, status: "archived", archived_at: "2026-11-10T12:00:00Z" }),
+    mockFetch((call) =>
+      call.url.endsWith("/sources?limit=200")
+        ? json(noSources)
+        : json({ ...base, status: "archived", archived_at: "2026-11-10T12:00:00Z" }),
     );
 
     renderAt(`/cases/${base.id}`);
@@ -93,11 +98,12 @@ describe("CaseDetailPage", () => {
   });
 
   it("archives an active case", async () => {
-    const calls = mockFetch((call) =>
-      call.method === "POST"
-        ? json({ ...base, status: "archived", archived_at: "2026-11-10T12:00:00Z" })
-        : json(base),
-    );
+    const calls = mockFetch((call) => {
+      if (call.method === "POST") {
+        return json({ ...base, status: "archived", archived_at: "2026-11-10T12:00:00Z" });
+      }
+      return call.url.endsWith("/sources?limit=200") ? json(noSources) : json(base);
+    });
     renderAt(`/cases/${base.id}`);
 
     fireEvent.click(await screen.findByRole("button", { name: "Archive" }));

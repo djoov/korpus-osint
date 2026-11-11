@@ -2,7 +2,7 @@
 
 - Status: **Accepted** (2026-11-11). Changing an accepted part needs project-owner approval. §5.7 and §5.8 are sketches, to be refined before their phase.
 - Scope: logical model for PostgreSQL + pgvector. Column types are indicative; the migrations are the final schema.
-- Implemented so far: `investigation_case` (Phase 1, migration `0001`). Each table lists the phase that introduces it.
+- Implemented so far: `investigation_case` (Phase 1, migration `0001`); `source`, `document`, `ingestion_job` (Milestone 2A, migration `0002`). Each table lists the phase that introduces it.
 
 ## 1. Design goals
 1. **Unbroken provenance.** Every answer, claim, event, and relationship traces back through chunk → document → source → case, down to a character span where possible.
@@ -50,14 +50,15 @@ erDiagram
 | Table | Group | Phase | Status |
 |---|---|---|---|
 | `investigation_case` | workspace | 1 | Implemented |
-| `source` | source material | 2 | Planned |
-| `document` | source material | 2 | Planned |
+| `source` | source material | 2 | Implemented (2A) |
+| `document` | source material | 2 | Implemented (2A) |
 | `chunk` | source material (derived, verbatim) | 3 | Planned |
 | `chunk_embedding` | index | 3 | Planned |
 | `inquiry`, `inquiry_context` | analysis | 4 | Planned |
 | `entity`, `claim`, `event`, `relationship`, `evidence_span` + link tables | analysis | 6 | Sketch, refined before Phase 6 |
 | `note` | analysis (human) | unscheduled | Sketch |
-| `feed`, `ingestion_job`, `source.feed_id` | source acquisition / application | 2 | Planned (§5.9) |
+| `ingestion_job` | application | 2 | Implemented (2A, ADR-0006) |
+| `feed`, `source.feed_id` | source acquisition | 2 | Planned (2D, §5.9) |
 
 ## 4. Source vs Document
 

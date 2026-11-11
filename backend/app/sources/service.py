@@ -1,0 +1,131 @@
+"""Read access to sources and documents. Ingestion (writes) arrives in 2B–2D."""
+
+import uuid
+from typing import Any, Literal
+
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import Session, undefer
+
+from app.cases.service import get_case
+from app.core.errors import ApiError
+from app.jobs.models import IngestionJob
+from app.sources.models import Document, Source
+from app.sources.schemas import (
+    DocumentRead,
+    DocumentText,
+    JobRead,
+    SourceDetail,
+    SourceStatusValue,
+    SourceSummary,
+    SourceTypeValue,
+)
+from app.storage.blobs import BlobStore
+
+
+class SourceNotFound(ApiError):
+    status_code = 404
+    code = "source_not_found"
+    message = "Source not found."
+
+
+class DocumentNotFound(ApiError):
+    status_code = 404
+    code = "document_not_found"
+    message = "Document not found."
+
+
+def list_sources(
+    session: Session,
+    case_id: uuid.UUID,
+    status: SourceStatusValue | Literal["all"],
+    source_type: SourceTypeValue | Literal["all"],
+    limit: int,
+    offset: int,
+) -> tuple[list[SourceSummary], int]:
+    get_case(session, case_id)  # 404 for unknown cases
+    query = select(Source).where(Source.case_id == case_id)
+    if status != "all":
+        query = query.where(Source.status == status)
+    if source_type != "all":
+        query = query.where(Source.source_type == source_type)
+    total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    sources = session.scalars(
+        query.order_by(Source.created_at.desc(), Source.id).limit(limit).offset(offset)
+    ).all()
+
+    ids = [s.id for s in sources]
+    latest: dict[uuid.UUID, str] = {}
+    counts: dict[uuid.UUID, int] = {}
+    if ids:
+        latest_rows = session.execute(
+            select(Document.source_id, Document.parse_status)
+            .where(Document.source_id.in_(ids))
+            .ext(distinct_on(Document.source_id))
+            .order_by(Document.source_id, Document.captured_at.desc())
+        )
+        latest = {sid: ps for sid, ps in latest_rows}
+        count_rows = session.execute(
+            select(Document.source_id, func.count())
+            .where(Document.source_id.in_(ids))
+            .group_by(Document.source_id)
+        )
+        counts = {sid: n for sid, n in count_rows}
+
+    items = [
+        SourceSummary(
+            **_fields(s, SourceSummary),
+            latest_parse_status=latest.get(s.id),  # type: ignore[arg-type]
+            document_count=counts.get(s.id, 0),
+        )
+        for s in sources
+    ]
+    return items, total
+
+
+def _fields(obj: object, schema: type[BaseModel]) -> dict[str, Any]:
+    """Attributes of `obj` that `schema` declares and `obj` has (computed fields excluded)."""
+    return {name: getattr(obj, name) for name in schema.model_fields if hasattr(obj, name)}
+
+
+def get_source_detail(session: Session, source_id: uuid.UUID, blobs: BlobStore) -> SourceDetail:
+    source = session.get(Source, source_id)
+    if source is None:
+        raise SourceNotFound()
+    documents = session.scalars(
+        select(Document)
+        .where(Document.source_id == source_id)
+        .order_by(Document.captured_at.desc())
+    ).all()
+    job = session.scalars(
+        select(IngestionJob)
+        .where(IngestionJob.source_id == source_id)
+        .order_by(IngestionJob.created_at.desc())
+        .limit(1)
+    ).first()
+    return SourceDetail(
+        **_fields(source, SourceDetail),
+        documents=[_document_read(d, blobs) for d in documents],
+        latest_job=JobRead.model_validate(job) if job else None,
+    )
+
+
+def _document_read(document: Document, blobs: BlobStore) -> DocumentRead:
+    return DocumentRead(
+        **_fields(document, DocumentRead), blob_available=blobs.exists(document.storage_key)
+    )
+
+
+def get_document_text(session: Session, document_id: uuid.UUID) -> DocumentText:
+    document = session.scalars(
+        select(Document).where(Document.id == document_id).options(undefer(Document.extracted_text))
+    ).first()
+    if document is None:
+        raise DocumentNotFound()
+    return DocumentText(
+        document_id=document.id,
+        parse_status=document.parse_status,  # type: ignore[arg-type]
+        char_count=len(document.extracted_text or ""),
+        text=document.extracted_text,
+    )

@@ -95,3 +95,26 @@ def test_rejects_invalid_values(monkeypatch: pytest.MonkeyPatch, name: str, valu
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, db_password="pw")
+
+
+def test_ingestion_defaults() -> None:
+    settings = Settings(_env_file=None, db_password="pw")
+
+    assert settings.storage_dir == ENV_FILE.parent / "data" / "storage"
+    assert settings.worker_threads == 2
+
+
+def test_relative_storage_dir_starts_at_repository_root(tmp_path: Path) -> None:
+    relative = Settings(_env_file=None, db_password="pw", storage_dir="custom/blobs")
+    absolute = Settings(_env_file=None, db_password="pw", storage_dir=tmp_path)
+
+    assert relative.storage_dir == ENV_FILE.parent / "custom" / "blobs"
+    assert absolute.storage_dir == tmp_path
+
+
+@pytest.mark.parametrize("threads", ["-1", "9"])
+def test_worker_threads_are_bounded(monkeypatch: pytest.MonkeyPatch, threads: str) -> None:
+    monkeypatch.setenv("KORPUS_WORKER_THREADS", threads)
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, db_password="pw")

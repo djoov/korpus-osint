@@ -55,7 +55,7 @@ Every error response has the same body:
 |---|---|
 | 400 | `invalid_host`, `bad_request` (unparseable body) |
 | 403 | `client_header_missing` |
-| 404 | `not_found` (unknown route), `case_not_found` |
+| 404 | `not_found` (unknown route), `case_not_found`, `source_not_found`, `document_not_found` |
 | 405 | `method_not_allowed` (with an `Allow` header) |
 | 409 | `case_archived` |
 | 422 | `validation_error` |

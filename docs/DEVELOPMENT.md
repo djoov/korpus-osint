@@ -17,6 +17,7 @@ Ollama is not used yet. It is added here in the phase that needs it.
 ```
 Korpus/
 ├── compose.yaml        PostgreSQL + pgvector container (database only)
+├── data/storage/       original files of sources (git-ignored, ADR-0005)
 ├── .env.example        settings for Compose and backend; copy to .env
 ├── backend/            FastAPI application (Python 3.12, uv)
 │   ├── app/
@@ -25,7 +26,10 @@ Korpus/
 │   │   ├── api/         health router, error handlers
 │   │   ├── cases/       case model, schemas, service, router
 │   │   ├── core/        settings, logging, errors, request guards
-│   │   └── db/          declarative base, engine/session, model registry
+│   │   ├── db/          declarative base, engine/session, model registry
+│   │   ├── jobs/        job table, queue operations, worker threads (ADR-0006)
+│   │   ├── sources/     source and document models, read API
+│   │   └── storage/     content-addressed blob store (ADR-0005)
 │   ├── migrations/      Alembic migrations
 │   ├── tests/
 │   ├── alembic.ini
@@ -97,6 +101,11 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | PATCH | `/api/cases/{id}` | Edit title, description, objective, scope. Archived cases return `409`. |
 | POST | `/api/cases/{id}/archive` | Archive (idempotent). |
 | POST | `/api/cases/{id}/reopen` | Reopen (idempotent). |
+| GET | `/api/cases/{id}/sources?status&source_type&limit&offset` | A case's sources, newest first, with the latest capture's parse status. |
+| GET | `/api/sources/{id}` | Provenance, all captures (documents), latest job. |
+| GET | `/api/documents/{id}/text` | Extracted text of one capture. |
+
+Sources can only be read so far; adding URLs, uploads, and feeds arrives in Milestones 2B–2D.
 
 Conventions (errors, paging, headers): [`API_CONVENTIONS.md`](API_CONVENTIONS.md).
 
@@ -114,6 +123,13 @@ uv run alembic downgrade -1            # undo the last migration
 - Migration files are named `<revision>_<slug>.py` with sequential revisions (`0001`, `0002`, …). Set `--rev-id` explicitly when generating.
 - Open a SQL shell: `docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'`.
 - `docker compose down` stops the database and keeps the data. **`docker compose down -v` deletes all data.**
+
+## Stored files and background jobs
+
+- **Original files** (uploads, fetched pages) live in `KORPUS_STORAGE_DIR` (default `data/storage`), named by their SHA-256 (ADR-0005). A backup needs both this folder and the database. If a file goes missing, the source page shows "Original file missing".
+- **Background jobs** run in worker threads inside the backend process (ADR-0006). Jobs are rows in `ingestion_job`, so they survive restarts; a job interrupted by a crash is picked up again after its 5-minute lease expires.
+- Inspect the queue: `SELECT kind, status, attempts, error_code, next_attempt_at FROM ingestion_job ORDER BY created_at DESC LIMIT 20;`
+- Until Milestones 2B/2C register handlers, any queued job fails with `no_handler`.
 
 ## Tests and checks
 
@@ -139,7 +155,10 @@ What is covered:
 - Database outage returns `503 database_unavailable`.
 - Migrations: upgrade, downgrade to base, and agreement between models and migrations.
 - Settings validation and JSON logging (redaction, ASCII-safe output).
-- Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case.
+- Blob store: hashing, de-duplication, size limit, temp-file cleanup, rejected malformed keys.
+- Job queue and worker: claiming, future jobs, lease expiry, stale-worker fencing, backoff and `Retry-After` cap, permanent failures, rollback of failed handler work, unknown kinds, abandoned jobs, 4 threads processing 20 jobs exactly once.
+- Source read API: listing, filters, paging, latest parse status, provenance detail, missing original file, extracted text.
+- Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display.
 
 ## Configuration
 
@@ -156,6 +175,8 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
 | `KORPUS_HOST` | `127.0.0.1` | Bind address. A non-loopback value is refused at startup. |
 | `KORPUS_PORT` | `8000` | 1–65535 |
+| `KORPUS_STORAGE_DIR` | `data/storage` | Original files. Relative paths start at the repository root. |
+| `KORPUS_WORKER_THREADS` | `2` | 0–8 background worker threads; `0` disables the worker. |
 | `KORPUS_ALLOW_REMOTE` | `false` | `true` permits a non-loopback `KORPUS_HOST`. Korpus has no authentication (ADR-0003); only use this if you accept that risk. |
 
 ## Logging
@@ -199,6 +220,6 @@ The backend writes one JSON object per line to stderr, including uvicorn's serve
 ## Windows notes
 - Run commands from PowerShell or Git Bash; both work with uv, pnpm, and Docker.
 - Auto-reload watches only `backend/app/`.
-- When the backend process stops, its reload worker stops too and port 8000 is released.
+- When the backend process stops, its reload worker stops too and port 8000 is released. Ctrl+C stops the job worker threads first (log: `worker stopped`).
 - `curl -d '…'` in Git Bash may send non-ASCII text in the wrong encoding, which the API rejects with `400 bad_request`. Put the JSON in a UTF-8 file and use `--data-binary @file.json`.
 - If `docker compose up` reports "ports are not available", another program uses the port. Set a different `KORPUS_DB_PORT` in `.env`.

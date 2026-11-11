@@ -1,0 +1,101 @@
+"""Response schemas for sources, documents, and their jobs."""
+
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+SourceTypeValue = Literal["web_page", "rss_item", "news_article", "upload"]
+SourceStatusValue = Literal["pending", "fetching", "captured", "failed"]
+ParseStatusValue = Literal["pending", "parsed", "empty", "failed"]
+
+
+class JobRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: str
+    status: Literal["queued", "running", "succeeded", "failed"]
+    attempts: int
+    max_attempts: int
+    next_attempt_at: datetime
+    error_code: str | None
+    error_detail: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class DocumentRead(BaseModel):
+    """One captured copy. The text itself is served by GET /api/documents/{id}/text."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    source_id: uuid.UUID
+    captured_at: datetime
+    http_status: int | None
+    content_type: str
+    byte_size: int
+    content_sha256: str
+    parse_status: ParseStatusValue
+    parser: str | None
+    parse_error: str | None
+    text_char_count: int | None
+    text_sha256: str | None
+    language: str | None
+    page_count: int | None
+    index_status: Literal["not_indexed", "indexing", "indexed", "failed"]
+    blob_available: bool
+    created_at: datetime
+
+
+class _SourceBase(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    case_id: uuid.UUID
+    source_type: SourceTypeValue
+    retrieval_method: Literal["manual_url", "rss_feed", "gdelt_api", "upload"]
+    title: str | None
+    source_name: str | None
+    submitted_url: str | None
+    original_filename: str | None
+    status: SourceStatusValue
+    error_code: str | None
+    published_at: datetime | None
+    first_collected_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SourceSummary(_SourceBase):
+    latest_parse_status: ParseStatusValue | None
+    document_count: int
+
+
+class SourceList(BaseModel):
+    items: list[SourceSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class SourceDetail(_SourceBase):
+    adapter: str | None
+    canonical_url: str | None
+    final_url: str | None
+    author: str | None
+    published_at_raw: str | None
+    error_detail: str | None
+    last_attempt_at: datetime | None
+    documents: list[DocumentRead]
+    latest_job: JobRead | None
+
+
+class DocumentText(BaseModel):
+    document_id: uuid.UUID
+    parse_status: ParseStatusValue
+    char_count: int
+    text: str | None

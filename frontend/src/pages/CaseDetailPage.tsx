@@ -5,6 +5,7 @@ import { type Case, type CaseFields, archiveCase, getCase, reopenCase, updateCas
 import { ApiError } from "../api/client";
 import { CaseForm } from "../components/CaseForm";
 import { ErrorMessage } from "../components/ErrorMessage";
+import { SourcesSection } from "../components/SourcesSection";
 import { formatDateTime } from "../format";
 
 function Field({ label, value }: { label: string; value: string | null }) {
@@ -132,6 +133,8 @@ export function CaseDetailPage() {
           )}
         </div>
       )}
+
+      <SourcesSection caseId={kase.id} />
     </section>
   );
 }

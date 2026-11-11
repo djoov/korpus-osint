@@ -4,6 +4,14 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 2, Milestone 2A (ingestion foundation)
+- Migration `0002`: `source`, `document`, `ingestion_job` tables with status, hash-format, and job-target constraints; partial unique index on `(case_id, canonical_url)`.
+- Content-addressed blob store under `KORPUS_STORAGE_DIR` (default `data/storage`): streaming SHA-256, size limit, atomic write, de-duplication (ADR-0005).
+- PostgreSQL job queue with `SKIP LOCKED` claiming, 5-minute leases, attempt-number fencing, backoff 30 s / 2 min / 10 min, `Retry-After` support, and an in-process worker (`KORPUS_WORKER_THREADS`, default 2) that stops cleanly on shutdown (ADR-0006).
+- Read API: `GET /api/cases/{id}/sources`, `GET /api/sources/{id}`, `GET /api/documents/{id}/text`.
+- UI: Sources section on the case page; source page with provenance, captures, latest job, and an extracted-text viewer (plain text, PDF page markers).
+- Settings `KORPUS_STORAGE_DIR`, `KORPUS_WORKER_THREADS`; `data/` is git-ignored.
+
 ### Added — Phase 2 design
 - `docs/FETCH_POLICY.md` (Accepted): SSRF defence at connect time, redirects, limits, content types, robots.txt, retries, URL canonicalization, logging.
 - ADR-0005 (Accepted): local content-addressed file storage.

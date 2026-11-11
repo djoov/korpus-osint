@@ -5,12 +5,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 # Repository-root .env, shared with Docker Compose (ADR-0004).
-ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+ENV_FILE = REPO_ROOT / ".env"
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 Environment = Literal["development", "test", "production"]
@@ -51,6 +52,18 @@ class Settings(BaseSettings):
     db_password: SecretStr
     db_name: str = Field(default="korpus", pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
     db_connect_timeout_s: int = Field(default=5, ge=1, le=60)
+
+    # Original bytes of uploads and captures (ADR-0005).
+    storage_dir: Path = REPO_ROOT / "data" / "storage"
+    # Background job worker (ADR-0006). 0 disables it (tests process jobs explicitly).
+    worker_threads: int = Field(default=2, ge=0, le=8)
+    worker_poll_interval_s: float = Field(default=1.0, gt=0, le=60)
+
+    @field_validator("storage_dir")
+    @classmethod
+    def _storage_dir_from_repo_root(cls, value: Path) -> Path:
+        """Relative paths are relative to the repository root, not the working directory."""
+        return value if value.is_absolute() else REPO_ROOT / value
 
     @property
     def allowed_hosts(self) -> list[str]:

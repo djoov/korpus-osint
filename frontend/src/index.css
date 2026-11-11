@@ -262,3 +262,99 @@ button:disabled {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+.badge--neutral {
+  border-color: var(--muted);
+  color: var(--muted);
+}
+
+.badge--busy {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.badge--ok {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.badge--warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.badge--bad {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.sources {
+  margin-top: 32px;
+  border-top: 1px solid var(--border);
+}
+
+.source-list,
+.capture-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.source-list li,
+.capture-list li {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.source-list a {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.source-list__meta,
+.capture__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.fields--compact .field {
+  margin-bottom: 6px;
+}
+
+.hash {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.fields dd {
+  overflow-wrap: anywhere;
+}
+
+.text-viewer {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+  background: var(--surface);
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.text-viewer pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.85rem;
+}
+
+.page-marker {
+  margin: 12px 0 4px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border-top: 1px dashed var(--border);
+  padding-top: 4px;
+}

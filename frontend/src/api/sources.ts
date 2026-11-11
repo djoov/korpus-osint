@@ -1,0 +1,108 @@
+import { apiRequest } from "./client";
+
+export type SourceType = "web_page" | "rss_item" | "news_article" | "upload";
+export type SourceStatus = "pending" | "fetching" | "captured" | "failed";
+export type ParseStatus = "pending" | "parsed" | "empty" | "failed";
+export type JobStatus = "queued" | "running" | "succeeded" | "failed";
+
+interface SourceBase {
+  id: string;
+  case_id: string;
+  source_type: SourceType;
+  retrieval_method: "manual_url" | "rss_feed" | "gdelt_api" | "upload";
+  title: string | null;
+  source_name: string | null;
+  submitted_url: string | null;
+  original_filename: string | null;
+  status: SourceStatus;
+  error_code: string | null;
+  published_at: string | null;
+  first_collected_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SourceSummary extends SourceBase {
+  latest_parse_status: ParseStatus | null;
+  document_count: number;
+}
+
+export interface SourceList {
+  items: SourceSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface Job {
+  id: string;
+  kind: string;
+  status: JobStatus;
+  attempts: number;
+  max_attempts: number;
+  next_attempt_at: string;
+  error_code: string | null;
+  error_detail: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface DocumentInfo {
+  id: string;
+  source_id: string;
+  captured_at: string;
+  http_status: number | null;
+  content_type: string;
+  byte_size: number;
+  content_sha256: string;
+  parse_status: ParseStatus;
+  parser: string | null;
+  parse_error: string | null;
+  text_char_count: number | null;
+  text_sha256: string | null;
+  language: string | null;
+  page_count: number | null;
+  index_status: "not_indexed" | "indexing" | "indexed" | "failed";
+  blob_available: boolean;
+  created_at: string;
+}
+
+export interface SourceDetail extends SourceBase {
+  adapter: string | null;
+  canonical_url: string | null;
+  final_url: string | null;
+  author: string | null;
+  published_at_raw: string | null;
+  error_detail: string | null;
+  last_attempt_at: string | null;
+  documents: DocumentInfo[];
+  latest_job: Job | null;
+}
+
+export interface DocumentText {
+  document_id: string;
+  parse_status: ParseStatus;
+  char_count: number;
+  text: string | null;
+}
+
+export function listSources(caseId: string, signal?: AbortSignal): Promise<SourceList> {
+  return apiRequest<SourceList>(`/cases/${encodeURIComponent(caseId)}/sources`, {
+    query: { limit: 200 },
+    signal,
+  });
+}
+
+export function getSource(id: string, signal?: AbortSignal): Promise<SourceDetail> {
+  return apiRequest<SourceDetail>(`/sources/${encodeURIComponent(id)}`, { signal });
+}
+
+export function getDocumentText(id: string, signal?: AbortSignal): Promise<DocumentText> {
+  return apiRequest<DocumentText>(`/documents/${encodeURIComponent(id)}/text`, { signal });
+}
+
+/** Display name: title, else file name, else URL. */
+export function sourceLabel(s: SourceBase): string {
+  return s.title ?? s.original_filename ?? s.submitted_url ?? "Untitled source";
+}

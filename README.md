@@ -34,7 +34,7 @@ See [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
 
 ## Development status
 - **Implemented:** Phase 0, repository foundation. Phase 1, case management: create, list, view, edit, archive, and reopen cases in the web UI, stored in PostgreSQL.
-- **Next:** Phase 2, source and document ingestion. Open decisions for it: file storage backend, background-job mechanism, fetch policy (SSRF, size limits, de-duplication).
+- **In progress:** Phase 2, source and document ingestion. Milestone 2A (storage, job worker, read-only source views) is done; next is 2B, manual URL ingestion.
 
 Per-phase status is tracked in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
