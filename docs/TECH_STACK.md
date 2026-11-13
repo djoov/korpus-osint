@@ -52,6 +52,10 @@ Use a common adapter contract for sources such as GDELT, RSS/Atom feeds, and Wik
 ## Document processing
 Start with PDF and TXT. Add DOCX/PPTX after the initial ingestion flow is reliable. Select and document parsing libraries during implementation.
 
+Selected in Milestone 2C:
+- **PDF: `pypdfium2`** (Python binding of PDFium, the PDF engine in Chrome; Apache-2.0/BSD-3). Chosen for text quality, speed (a 194-page PDF in about one second), and prebuilt wheels for Windows. PDFium is heavily fuzzed; it runs native code on untrusted files, so input is capped by size and page count and parsing is serialized (PDFium is not thread-safe). Rejected: PyMuPDF (AGPL), pdfminer.six/pdfplumber (slow on large files), pypdf (pure Python and memory-safe, but weaker text layout and past infinite-loop bugs that would hang a worker thread). No OCR in the MVP.
+- **Uploads: `python-multipart`**, the parser FastAPI requires for `multipart/form-data`.
+
 ## Deferred technologies
 Do not introduce these in the first MVP without an ADR:
 - Neo4j or another dedicated graph database.

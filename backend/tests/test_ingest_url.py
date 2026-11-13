@@ -205,7 +205,7 @@ def test_plain_text_url(
     assert db_client.get(f"/api/documents/{doc['id']}/text").json()["text"] == "Siaran pers.\nIsi."
 
 
-def test_pdf_url_is_stored_and_waits_for_the_pdf_parser(
+def test_pdf_url_is_stored_and_handed_to_the_parse_job(
     db_client: TestClient, db_session: Session, run_jobs: Callable[[], int], routes: Routes
 ) -> None:
     routes[URL] = httpx2.Response(
@@ -214,12 +214,12 @@ def test_pdf_url_is_stored_and_waits_for_the_pdf_parser(
     case = make_case(db_session)
     source_id = _submit(db_client, case.id)["source"]["id"]
 
-    run_jobs()
+    run_jobs()  # this worker has no parse handler; test_upload.py covers parsing
 
     source = db_client.get(f"/api/sources/{source_id}").json()
     assert source["status"] == "captured"
     assert source["documents"][0]["content_type"] == "application/pdf"
-    assert source["documents"][0]["parse_status"] == "pending"
+    assert source["latest_job"]["kind"] == "parse_document"
 
 
 def test_permanent_failure_then_retry(

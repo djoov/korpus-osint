@@ -219,7 +219,8 @@ Constraint `UNIQUE (case_id, canonical_url)`.
 **d) Conventions, no schema change:**
 - `source_type = web_page` for every manually submitted URL, including one that serves a PDF. The document's `content_type` says what the bytes are.
 - PDF text: pages are joined with a form feed (`\f`). Page *n* is the text between the (n−1)-th and n-th `\f`, so Phase 3 can derive `chunk.page_start`/`page_end` from offsets without a new column.
-- **Upload de-duplication:** uploading a file whose `content_sha256` matches an existing upload in the same case returns that existing source instead of creating a new one.
+- **Upload de-duplication:** uploading a file whose `content_sha256` matches an existing upload in the same case returns that existing source instead of creating a new one. Only uploads are compared: a URL capture with the same bytes does not count. (Implemented in 2C with a per-case, per-hash advisory lock, so simultaneous identical uploads still create one source.)
+- An upload is `captured` when the request completes (`first_collected_at` = upload time); `document.http_status` is null. PDF metadata fills `title` and `author` when empty; the PDF creation date is never used as `published_at`.
 - `source.status = captured` means the bytes were stored. Text extraction is tracked separately by `document.parse_status`, so a stored-but-unparseable file is visible as such.
 - HTML pages usually state only a calendar date: `published_at` stores it as 00:00 UTC and `published_at_raw` keeps the date as extracted.
 - A form feed in non-PDF text becomes a line break, so `\f` in `extracted_text` always means a PDF page boundary.

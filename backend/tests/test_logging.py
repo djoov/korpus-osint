@@ -71,3 +71,11 @@ def test_configure_logging_installs_single_json_handler() -> None:
     assert isinstance(root.handlers[0].formatter, JsonFormatter)
     assert root.level == logging.WARNING
     assert logging.getLogger("uvicorn.access").propagate is True
+
+
+def test_http_client_loggers_cannot_log_full_urls() -> None:
+    # httpx2 logs "HTTP Request: GET <full URL>" at INFO; FETCH_POLICY.md §10 forbids URLs.
+    configure_logging("DEBUG")
+
+    for name in ("httpx2", "httpcore2"):
+        assert not logging.getLogger(name).isEnabledFor(logging.INFO)

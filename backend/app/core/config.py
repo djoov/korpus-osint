@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     fetch_max_html_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     fetch_max_pdf_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)
 
+    # Uploads (FETCH_POLICY.md §5) and parsing.
+    upload_max_pdf_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)
+    upload_max_text_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
+    parse_max_pdf_pages: int = Field(default=2000, ge=1, le=100_000)
+
     @field_validator("storage_dir")
     @classmethod
     def _storage_dir_from_repo_root(cls, value: Path) -> Path:

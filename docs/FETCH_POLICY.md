@@ -1,6 +1,6 @@
 # Fetch Policy — Korpus
 
-- Status: **Accepted** (2026-11-11). Implemented for manual URLs in Milestone 2B (`backend/app/ingestion/`); feeds follow in 2D.
+- Status: **Accepted** (2026-11-11). Implemented for manual URLs in Milestone 2B (`backend/app/ingestion/`) and for uploads in 2C (`backend/app/sources/upload.py`); feeds follow in 2D.
 - Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, and articles linked from feeds. Later adapters (GDELT, Wikidata) must use the same fetcher.
 
 Fetched content and uploads are **untrusted input**. They are stored and parsed as data, never executed, rendered as HTML, or followed as instructions.
@@ -42,6 +42,8 @@ An address is **blocked** if it is any of: loopback (`127.0.0.0/8`, `::1`), unsp
 | Max body, HTML / text | 10 MB |
 | Max body, PDF | 25 MB |
 | Max body, feed | 5 MB |
+| Max upload, PDF / text | 25 MB / 10 MB |
+| Max PDF pages parsed | 2,000 |
 
 The size limit is enforced while streaming the **decoded** body, so a compressed response cannot expand past it (decompression bombs). Exceeding it → `too_large`. All limits are settings with these defaults.
 
@@ -94,3 +96,9 @@ Fetch logs record `source_id`, host, status code, bytes, content type, duration,
 - Host names without a dot and names ending in `.localhost`, `.local`, `.internal`, `.home.arpa` are rejected at submission; everything else is checked at connect time.
 - Policy failures while fetching robots.txt (`blocked_address`, `url_not_allowed`, `too_many_redirects`) fail the page permanently with the same code. Only transient robots.txt failures become `robots_unavailable` and are retried. (Found in the live check with `127.0.0.1.nip.io`.)
 - A refetch that fails keeps the source `captured` (earlier captures stay valid) and records the error code on it.
+- The `httpx2`/`httpcore2` loggers write `HTTP Request: GET <full URL>` at INFO. They are raised to WARNING at startup so §10 holds. (Found in the 2C live check.)
+
+## 12. Implementation notes (Milestone 2C)
+- Upload type detection: bytes starting with `%PDF-` are a PDF regardless of name; otherwise the part must be declared `text/plain` or named `*.txt` and have no NUL byte in its first 64 KB (UTF-16 with a BOM is allowed). HTML is not accepted as an upload.
+- A PDF fetched by URL is stored by `fetch_source` and parsed by a separate `parse_document` job, the same path uploads take.
+- Before parsing, the stored bytes are re-hashed and compared with `content_sha256`; a mismatch fails the parse with `blob_corrupt`.

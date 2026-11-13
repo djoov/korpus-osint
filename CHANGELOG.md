@@ -4,6 +4,18 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 2, Milestone 2C (PDF/TXT upload and parsing)
+- `POST /api/cases/{id}/uploads` (multipart, one `file`): PDF or plain text, type decided by content; `201` + queued parse, or `200` for the same bytes in the same case. Refused before reading when `Content-Length` is missing (`411`) or too large (`413`); `415 unsupported_content_type`, `422 empty_file` / `file_required`.
+- `parse_document` job handler: re-checks the stored file's hash, extracts text, fills empty title/author; failures are recorded on the document.
+- PDF extraction with PDFium (`pypdfium2`): pages joined with a form feed, scans without text end as `empty`, password-protected or unreadable files and PDFs over the page limit end as `failed`.
+- PDFs fetched by URL are now parsed by the same job.
+- Migration `0003` (data only): queues parsing for PDFs captured in 2B.
+- UI: Upload form with checks before sending and a duplicate notice; lists refresh while text extraction is pending; uploads show "Uploaded".
+- Settings `KORPUS_UPLOAD_MAX_PDF_BYTES`, `KORPUS_UPLOAD_MAX_TEXT_BYTES`, `KORPUS_PARSE_MAX_PDF_PAGES`. Dependencies: `pypdfium2`, `python-multipart` (rationale in `TECH_STACK.md`).
+
+### Fixed — found during the 2C live check
+- The `httpx2` logger wrote full fetched URLs, including query strings, to the log (against `FETCH_POLICY.md` §10). HTTP client loggers are now limited to warnings.
+
 ### Added — Phase 2, Milestone 2B (manual URL ingestion)
 - `POST /api/cases/{id}/sources` adds a public URL (202 + queued fetch, or 200 for a duplicate by canonical URL); `POST /api/sources/{id}/retry` and `/refetch`.
 - SSRF-safe fetcher: URL policy, connect-time address check for every resolved address (closes DNS rebinding), redirects re-checked per hop (max 5), no proxy, no cookies, timeouts 5/15/30 s, decoded-size limits, content sniffing, per-host politeness.

@@ -107,11 +107,20 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | POST | `/api/cases/{id}/sources` `{"url": "…"}` | Add a public URL: `202` and a queued fetch, or `200` with `"duplicate": true`. Forbidden URLs: `422 url_not_allowed` with `details.reason`. |
 | POST | `/api/sources/{id}/retry` | Queue another attempt for a failed source (`202`). |
 | POST | `/api/sources/{id}/refetch` | Queue a new capture of a captured source; earlier captures stay (`202`). |
+| POST | `/api/cases/{id}/uploads` (multipart, field `file`) | Upload one PDF or `.txt` file: `201` and a queued parse, or `200` with `"duplicate": true` for the same bytes in the same case. |
 
-Uploads and feeds arrive in Milestones 2C and 2D.
+Feeds arrive in Milestone 2D.
 
 ### How a URL is fetched
-The worker follows `FETCH_POLICY.md`: robots.txt first, then the page. The host is resolved and every address checked when the socket opens, so a name that points at `127.0.0.1` (for example `127.0.0.1.nip.io`) is refused with `blocked_address`. HTML goes through trafilatura (main text plus title, author, site name, date); `text/plain` is decoded; a PDF is stored and waits for the PDF parser in Milestone 2C (`parse_status: pending`).
+The worker follows `FETCH_POLICY.md`: robots.txt first, then the page. The host is resolved and every address checked when the socket opens, so a name that points at `127.0.0.1` (for example `127.0.0.1.nip.io`) is refused with `blocked_address`. HTML goes through trafilatura (main text plus title, author, site name, date); `text/plain` is decoded. A PDF is stored and handed to a `parse_document` job, the same one uploads use.
+
+### How an upload is handled
+1. The request is refused before its body is read if `Content-Length` is missing (`411`) or larger than the limit (`413`).
+2. The first bytes decide the type: `%PDF-` means PDF; otherwise the file must be declared or named as text and contain no NUL bytes. Anything else is `415 unsupported_content_type`, whatever its name.
+3. The file is streamed into storage while being hashed (per-type size limit, `413`). Bytes already uploaded to the same case return the existing source (`200`).
+4. The source is `captured` at once. A `parse_document` job extracts the text; the list and source page update when it finishes.
+
+PDF text comes from PDFium (`pypdfium2`). Pages are joined with a form feed, which the text viewer shows as page markers. A PDF with no text layer (a scan) ends as `empty` ("No text found"); OCR is not part of the MVP. Password-protected PDFs, unreadable files, and PDFs over `KORPUS_PARSE_MAX_PDF_PAGES` end as `failed` with the reason in `parse_error`. The PDF's title and author fill empty source fields; its creation date is not a publication date and is not used as one. The file name is shown but never used as a path or written to logs.
 
 Conventions (errors, paging, headers): [`API_CONVENTIONS.md`](API_CONVENTIONS.md).
 
@@ -135,7 +144,8 @@ uv run alembic downgrade -1            # undo the last migration
 - **Original files** (uploads, fetched pages) live in `KORPUS_STORAGE_DIR` (default `data/storage`), named by their SHA-256 (ADR-0005). A backup needs both this folder and the database. If a file goes missing, the source page shows "Original file missing".
 - **Background jobs** run in worker threads inside the backend process (ADR-0006). Jobs are rows in `ingestion_job`, so they survive restarts; a job interrupted by a crash is picked up again after its 5-minute lease expires.
 - Inspect the queue: `SELECT kind, status, attempts, error_code, next_attempt_at FROM ingestion_job ORDER BY created_at DESC LIMIT 20;`
-- Until Milestones 2B/2C register handlers, any queued job fails with `no_handler`.
+- Handlers exist for `fetch_source` and `parse_document`. A job of any other kind fails with `no_handler`.
+- PDF parsing takes turns across worker threads (PDFium is not thread-safe). A 194-page, 2.8 MB PDF parses in about one second.
 
 ## Tests and checks
 
@@ -168,8 +178,11 @@ What is covered:
 - Fetcher: redirects re-checked per hop, https→http downgrade, redirect limit, status-code mapping, `Retry-After`, size limits before and after decompression (gzip bomb), sniffing, cookies never sent back, total deadline, per-host politeness, connect-time guard with DNS rebinding, and real sockets through the httpx2 transport (proxy variables ignored).
 - robots.txt: agent rules, missing file, server errors (transient), policy errors (permanent), one-hour cache.
 - Extraction: article text without navigation or scripts, metadata, legacy encodings, BOMs, binary rejection, normalization.
-- URL ingestion end to end with the database: submit, duplicates, rejections with reasons, capture with provenance, plain text, PDF waiting for 2C, permanent and transient failures, retry, refetch history, robots and blocked hosts.
-- Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), polling that stops when work is done, Retry and Fetch again.
+- URL ingestion end to end with the database: submit, duplicates, rejections with reasons, capture with provenance, plain text, PDF handed to the parse job, permanent and transient failures, retry, refetch history, robots and blocked hosts.
+- PDF extraction: page separators, empty pages, scans without text, metadata, unreadable files, page limit.
+- Uploads end to end: PDF and text parsed, duplicates within a case, independence across cases, file-name reduction, type detection by content, empty file, missing file field, two files, archived and unknown cases, client header, size limits (before reading and per type), missing `Content-Length`, missing or tampered original, PDF by URL parsed by the same job, Fetch again refused while parsing; migration `0003` queues parsing for PDFs captured in 2B.
+- Logging: HTTP client libraries cannot write full URLs.
+- Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), polling that stops when work (including text extraction) is done, Retry and Fetch again.
 
 ## Configuration
 
@@ -190,6 +203,8 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_WORKER_THREADS` | `2` | 0–8 background worker threads; `0` disables the worker. |
 | `KORPUS_FETCH_CONNECT_TIMEOUT_S` / `_READ_TIMEOUT_S` / `_TOTAL_TIMEOUT_S` | `5` / `15` / `30` | Fetch time limits (seconds). |
 | `KORPUS_FETCH_MAX_HTML_BYTES` / `_MAX_PDF_BYTES` | 10 MB / 25 MB | Size limits, measured after decompression. |
+| `KORPUS_UPLOAD_MAX_PDF_BYTES` / `_MAX_TEXT_BYTES` | 25 MB / 10 MB | Upload size limits. The UI checks the defaults before sending. |
+| `KORPUS_PARSE_MAX_PDF_PAGES` | `2000` | Larger PDFs are stored but not parsed (`parse_status: failed`). |
 | `KORPUS_ALLOW_REMOTE` | `false` | `true` permits a non-loopback `KORPUS_HOST`. Korpus has no authentication (ADR-0003); only use this if you accept that risk. |
 
 ## Logging

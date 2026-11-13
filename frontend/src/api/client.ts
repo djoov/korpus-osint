@@ -22,9 +22,11 @@ export class ApiError extends Error {
 
 interface RequestOptions {
   method?: "GET" | "POST" | "PATCH";
+  /** Sent as JSON, or as multipart/form-data when it is a FormData. */
   body?: unknown;
   query?: Record<string, string | number | undefined>;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 function buildUrl(path: string, query?: RequestOptions["query"]): string {
@@ -54,23 +56,25 @@ async function toApiError(response: Response): Promise<ApiError> {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, query, signal } = options;
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const { method = "GET", body, query, signal, timeoutMs = TIMEOUT_MS } = options;
+  const timeout = AbortSignal.timeout(timeoutMs);
   const headers: Record<string, string> = { Accept: "application/json", [CLIENT_HEADER]: "web" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const isForm = body instanceof FormData;
+  // For FormData the browser sets Content-Type itself, including the multipart boundary.
+  if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
 
   let response: Response;
   try {
     response = await fetch(buildUrl(path, query), {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch (error) {
     if (signal?.aborted) throw error; // caller cancelled; let it propagate
     if (timeout.aborted) {
-      throw new ApiError(0, "timeout", `No response within ${TIMEOUT_MS / 1000} s.`);
+      throw new ApiError(0, "timeout", `No response within ${timeoutMs / 1000} s.`);
     }
     throw new ApiError(0, "network_error", "Could not reach the server.");
   }

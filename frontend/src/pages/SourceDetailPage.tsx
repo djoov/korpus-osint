@@ -187,7 +187,7 @@ export function SourceDetailPage() {
             </>
           ) : null}
         </Row>
-        <Row label="First collected">
+        <Row label={source.retrieval_method === "upload" ? "Uploaded" : "First collected"}>
           {source.first_collected_at ? formatDateTime(source.first_collected_at) : null}
         </Row>
         <Row label="Added to case">{formatDateTime(source.created_at)}</Row>

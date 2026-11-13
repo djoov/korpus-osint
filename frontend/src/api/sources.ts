@@ -119,6 +119,21 @@ export function submitUrl(caseId: string, url: string): Promise<SourceSubmission
   });
 }
 
+/** Upload limits; the backend enforces its own (KORPUS_UPLOAD_MAX_*), these give early feedback. */
+export const UPLOAD_MAX_PDF_BYTES = 25 * 1024 * 1024;
+export const UPLOAD_MAX_TEXT_BYTES = 10 * 1024 * 1024;
+export const UPLOAD_ACCEPT = ".pdf,.txt,application/pdf,text/plain";
+
+export function uploadFile(caseId: string, file: File): Promise<SourceSubmission> {
+  const form = new FormData();
+  form.append("file", file);
+  return apiRequest<SourceSubmission>(`/cases/${encodeURIComponent(caseId)}/uploads`, {
+    method: "POST",
+    body: form,
+    timeoutMs: 120_000,
+  });
+}
+
 export function retrySource(id: string): Promise<SourceDetail> {
   return apiRequest<SourceDetail>(`/sources/${encodeURIComponent(id)}/retry`, { method: "POST" });
 }
@@ -130,10 +145,14 @@ export function refetchSource(id: string): Promise<SourceDetail> {
 }
 
 /** Sources still being worked on; their views refresh until this turns false. */
-export function isInProgress(s: { status: SourceStatus }, job?: Job | null): boolean {
+export function isInProgress(
+  s: { status: SourceStatus; latest_parse_status?: ParseStatus | null },
+  job?: Job | null,
+): boolean {
   return (
     s.status === "pending" ||
     s.status === "fetching" ||
+    s.latest_parse_status === "pending" ||
     job?.status === "queued" ||
     job?.status === "running"
   );

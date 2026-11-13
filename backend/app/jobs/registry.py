@@ -1,10 +1,10 @@
-"""Maps job kinds to handlers. `parse_document` (uploads, PDFs) arrives in Milestone 2C."""
+"""Maps job kinds to handlers."""
 
 from collections.abc import Mapping
 
 from app.core.config import Settings
 from app.ingestion.fetcher import FetchLimits, SafeFetcher
-from app.ingestion.handlers import FetchSourceHandler
+from app.ingestion.handlers import FetchSourceHandler, ParseDocumentHandler
 from app.ingestion.robots import RobotsCache
 from app.jobs.models import JobKind
 from app.jobs.worker import JobHandler
@@ -26,4 +26,7 @@ def build_fetcher(settings: Settings) -> SafeFetcher:
 
 
 def build_handlers(settings: Settings, blobs: BlobStore) -> Mapping[str, JobHandler]:
-    return {JobKind.FETCH_SOURCE.value: FetchSourceHandler(build_fetcher(settings), blobs)}
+    return {
+        JobKind.FETCH_SOURCE.value: FetchSourceHandler(build_fetcher(settings), blobs),
+        JobKind.PARSE_DOCUMENT.value: ParseDocumentHandler(blobs, settings.parse_max_pdf_pages),
+    }

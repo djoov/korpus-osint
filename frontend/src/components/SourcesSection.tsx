@@ -6,6 +6,7 @@ import { formatDateTime } from "../format";
 import { AddUrlForm } from "./AddUrlForm";
 import { ErrorMessage } from "./ErrorMessage";
 import { ParseStatusBadge, SourceStatusBadge } from "./StatusBadge";
+import { UploadForm } from "./UploadForm";
 
 export function SourcesSection({ caseId, archived }: { caseId: string; archived: boolean }) {
   const [data, setData] = useState<SourceList | null>(null);
@@ -42,12 +43,17 @@ export function SourcesSection({ caseId, archived }: { caseId: string; archived:
   return (
     <section className="sources" aria-labelledby="sources-heading">
       <h3 id="sources-heading">Sources</h3>
-      {!archived && <AddUrlForm caseId={caseId} onSubmitted={reload} />}
+      {!archived && (
+        <>
+          <AddUrlForm caseId={caseId} onSubmitted={reload} />
+          <UploadForm caseId={caseId} onSubmitted={reload} />
+        </>
+      )}
       <ErrorMessage error={error} />
       {!data && !error && <p className="muted">Loading sources…</p>}
       {data && data.items.length === 0 && (
         <p className="muted">
-          {archived ? "This case has no sources." : "No sources yet. Add a URL to start."}
+          {archived ? "This case has no sources." : "No sources yet. Add a URL or upload a document to start."}
         </p>
       )}
       {data && data.items.length > 0 && (

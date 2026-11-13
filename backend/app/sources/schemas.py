@@ -102,7 +102,7 @@ class SourceUrlIn(BaseModel):
 
 class SourceSubmission(BaseModel):
     source: SourceDetail
-    duplicate: bool = Field(description="True if the case already had this URL.")
+    duplicate: bool = Field(description="True if the case already had this URL or file.")
 
 
 class DocumentText(BaseModel):

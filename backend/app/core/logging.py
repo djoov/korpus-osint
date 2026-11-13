@@ -50,6 +50,9 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=True, default=str)
 
 
+QUIET_LOGGERS = ("httpx2", "httpcore2", "httpx", "httpcore", "charset_normalizer", "trafilatura")
+
+
 def configure_logging(level: str) -> None:
     """Route all logging (including uvicorn's) through one JSON handler on stderr."""
     handler = logging.StreamHandler(sys.stderr)
@@ -61,3 +64,7 @@ def configure_logging(level: str) -> None:
         uvicorn_logger = logging.getLogger(name)
         uvicorn_logger.handlers.clear()
         uvicorn_logger.propagate = True
+    # HTTP client libraries log full request URLs, query strings included, at INFO/DEBUG.
+    # FETCH_POLICY.md §10 forbids that; the fetcher logs host and outcome itself.
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
