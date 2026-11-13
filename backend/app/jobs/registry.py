@@ -1,10 +1,29 @@
-"""Maps job kinds to handlers. Milestones 2B and 2C register `fetch_source` and
-`parse_document`; until then queued jobs fail with `no_handler`."""
+"""Maps job kinds to handlers. `parse_document` (uploads, PDFs) arrives in Milestone 2C."""
 
 from collections.abc import Mapping
 
+from app.core.config import Settings
+from app.ingestion.fetcher import FetchLimits, SafeFetcher
+from app.ingestion.handlers import FetchSourceHandler
+from app.ingestion.robots import RobotsCache
+from app.jobs.models import JobKind
 from app.jobs.worker import JobHandler
+from app.storage.blobs import BlobStore
 
 
-def build_handlers() -> Mapping[str, JobHandler]:
-    return {}
+def build_fetcher(settings: Settings) -> SafeFetcher:
+    fetcher = SafeFetcher(
+        FetchLimits(
+            connect_timeout_s=settings.fetch_connect_timeout_s,
+            read_timeout_s=settings.fetch_read_timeout_s,
+            total_timeout_s=settings.fetch_total_timeout_s,
+            max_html_bytes=settings.fetch_max_html_bytes,
+            max_pdf_bytes=settings.fetch_max_pdf_bytes,
+        )
+    )
+    fetcher.robots = RobotsCache(fetcher)  # robots.txt itself is fetched without a robots check
+    return fetcher
+
+
+def build_handlers(settings: Settings, blobs: BlobStore) -> Mapping[str, JobHandler]:
+    return {JobKind.FETCH_SOURCE.value: FetchSourceHandler(build_fetcher(settings), blobs)}

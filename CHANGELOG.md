@@ -4,6 +4,18 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 2, Milestone 2B (manual URL ingestion)
+- `POST /api/cases/{id}/sources` adds a public URL (202 + queued fetch, or 200 for a duplicate by canonical URL); `POST /api/sources/{id}/retry` and `/refetch`.
+- SSRF-safe fetcher: URL policy, connect-time address check for every resolved address (closes DNS rebinding), redirects re-checked per hop (max 5), no proxy, no cookies, timeouts 5/15/30 s, decoded-size limits, content sniffing, per-host politeness.
+- robots.txt checks with a one-hour cache.
+- Text extraction: HTML via trafilatura (text, title, author, site name, date); plain text with BOM/charset detection; normalization.
+- `fetch_source` job handler: stores the original, records provenance (final URL, HTTP status, hash), fills empty metadata, keeps every capture.
+- UI: Add URL form with reasons for rejected links and duplicate notice; lists and source pages refresh while work is in progress; Retry and Fetch again.
+- Settings `KORPUS_FETCH_*`. Dependencies: `httpx2` (now runtime), `trafilatura`, `charset-normalizer`.
+
+### Fixed — found during the 2B live check
+- A host resolving to a private address (e.g. `127.0.0.1.nip.io`) was blocked correctly but reported as a transient `robots_unavailable` and retried; it now fails once with `blocked_address`.
+
 ### Added — Phase 2, Milestone 2A (ingestion foundation)
 - Migration `0002`: `source`, `document`, `ingestion_job` tables with status, hash-format, and job-target constraints; partial unique index on `(case_id, canonical_url)`.
 - Content-addressed blob store under `KORPUS_STORAGE_DIR` (default `data/storage`): streaming SHA-256, size limit, atomic write, de-duplication (ADR-0005).

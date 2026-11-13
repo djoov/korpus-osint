@@ -221,6 +221,8 @@ Constraint `UNIQUE (case_id, canonical_url)`.
 - PDF text: pages are joined with a form feed (`\f`). Page *n* is the text between the (n−1)-th and n-th `\f`, so Phase 3 can derive `chunk.page_start`/`page_end` from offsets without a new column.
 - **Upload de-duplication:** uploading a file whose `content_sha256` matches an existing upload in the same case returns that existing source instead of creating a new one.
 - `source.status = captured` means the bytes were stored. Text extraction is tracked separately by `document.parse_status`, so a stored-but-unparseable file is visible as such.
+- HTML pages usually state only a calendar date: `published_at` stores it as 00:00 UTC and `published_at_raw` keeps the date as extracted.
+- A form feed in non-PDF text becomes a line break, so `\f` in `extracted_text` always means a PDF page boundary.
 - `rss_item` sources take `title`, `author`, `published_at(_raw)` from the feed entry. The article page is fetched like a manual URL; metadata extracted from the page fills only fields the feed left empty.
 
 ## 6. Provenance chain, end to end

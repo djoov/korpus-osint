@@ -2,7 +2,17 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { ApiError } from "../api/client";
-import { type DocumentInfo, type SourceDetail, getSource, sourceLabel } from "../api/sources";
+import {
+  type DocumentInfo,
+  POLL_MS,
+  type SourceDetail,
+  canFetch,
+  getSource,
+  isInProgress,
+  refetchSource,
+  retrySource,
+  sourceLabel,
+} from "../api/sources";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { JobStatusBadge, ParseStatusBadge, SourceStatusBadge } from "../components/StatusBadge";
 import { TextViewer } from "../components/TextViewer";
@@ -61,17 +71,42 @@ export function SourceDetailPage() {
   const { caseId = "", sourceId = "" } = useParams();
   const [source, setSource] = useState<SourceDetail | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [actionError, setActionError] = useState<unknown>(null);
+  const [acting, setActing] = useState(false);
   const [openDoc, setOpenDoc] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    setSource(null);
+    setError(null);
+  }, [sourceId]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setSource(null);
-    setError(null);
     getSource(sourceId, controller.signal).then(setSource, (e: unknown) => {
       if (!controller.signal.aborted) setError(e);
     });
     return () => controller.abort();
-  }, [sourceId]);
+  }, [sourceId, version]);
+
+  const working = source ? isInProgress(source, source.latest_job) : false;
+  useEffect(() => {
+    if (!working) return;
+    const timer = setTimeout(() => setVersion((v) => v + 1), POLL_MS);
+    return () => clearTimeout(timer);
+  }, [working, source]);
+
+  async function act(action: (id: string) => Promise<SourceDetail>) {
+    setActing(true);
+    setActionError(null);
+    try {
+      setSource(await action(sourceId));
+    } catch (e) {
+      setActionError(e);
+    } finally {
+      setActing(false);
+    }
+  }
 
   const back = <Link to={`/cases/${caseId}`}>← Case</Link>;
 
@@ -101,11 +136,33 @@ export function SourceDetailPage() {
         <SourceStatusBadge status={source.status} />
       </div>
 
-      {source.status === "failed" && (
+      {source.error_code && (
         <p className="error" role="alert">
+          {source.status === "captured" ? "Last fetch failed: " : ""}
           {source.error_code}
           {source.error_detail ? `: ${source.error_detail}` : ""}
         </p>
+      )}
+      <ErrorMessage error={actionError} />
+      {canFetch(source) && (
+        <div className="actions">
+          {source.status === "failed" && (
+            <button type="button" disabled={acting || working} onClick={() => act(retrySource)}>
+              Retry
+            </button>
+          )}
+          {source.status === "captured" && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={acting || working}
+              onClick={() => act(refetchSource)}
+            >
+              Fetch again
+            </button>
+          )}
+          {working && <span className="muted">Working… this page updates automatically.</span>}
+        </div>
       )}
 
       <h3>Provenance</h3>

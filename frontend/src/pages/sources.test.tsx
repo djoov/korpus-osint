@@ -78,7 +78,7 @@ describe("SourcesSection", () => {
 
     render(
       <MemoryRouter>
-        <SourcesSection caseId={caseId} />
+        <SourcesSection caseId={caseId} archived={false} />
       </MemoryRouter>,
     );
 
@@ -102,7 +102,7 @@ describe("SourcesSection", () => {
 
     render(
       <MemoryRouter>
-        <SourcesSection caseId={caseId} />
+        <SourcesSection caseId={caseId} archived={false} />
       </MemoryRouter>,
     );
 
@@ -115,7 +115,7 @@ describe("SourcesSection", () => {
 
     render(
       <MemoryRouter>
-        <SourcesSection caseId={caseId} />
+        <SourcesSection caseId={caseId} archived={false} />
       </MemoryRouter>,
     );
 

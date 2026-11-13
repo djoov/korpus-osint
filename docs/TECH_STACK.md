@@ -14,6 +14,8 @@
 | Frontend | React + Vite | Web application |
 | Frontend language | TypeScript | Type-safe UI |
 | Routing | React Router | Frontend pages |
+| HTTP fetching | httpx2 | Server-side fetching with a connect-time address guard (`FETCH_POLICY.md`) |
+| HTML extraction | trafilatura | Main text and metadata from web pages |
 | Frontend tooling | pnpm | Frontend dependencies and lockfile ([ADR-0002](adr/0002-repository-layout-and-dev-topology.md)) |
 | Database | PostgreSQL 18 (Docker, local dev) | Cases, sources, metadata, findings |
 | Vector search | pgvector | Embedding storage and similarity search |

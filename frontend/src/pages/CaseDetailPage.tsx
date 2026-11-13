@@ -134,7 +134,7 @@ export function CaseDetailPage() {
         </div>
       )}
 
-      <SourcesSection caseId={kase.id} />
+      <SourcesSection caseId={kase.id} archived={archived} />
     </section>
   );
 }

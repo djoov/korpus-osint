@@ -59,6 +59,13 @@ class Settings(BaseSettings):
     worker_threads: int = Field(default=2, ge=0, le=8)
     worker_poll_interval_s: float = Field(default=1.0, gt=0, le=60)
 
+    # Server-side fetching (FETCH_POLICY.md §4).
+    fetch_connect_timeout_s: float = Field(default=5.0, gt=0, le=60)
+    fetch_read_timeout_s: float = Field(default=15.0, gt=0, le=120)
+    fetch_total_timeout_s: float = Field(default=30.0, gt=0, le=300)
+    fetch_max_html_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
+    fetch_max_pdf_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)
+
     @field_validator("storage_dir")
     @classmethod
     def _storage_dir_from_repo_root(cls, value: Path) -> Path:

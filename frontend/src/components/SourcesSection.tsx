@@ -1,34 +1,53 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 
-import { type SourceList, listSources, sourceLabel } from "../api/sources";
+import { POLL_MS, type SourceList, isInProgress, listSources, sourceLabel } from "../api/sources";
 import { formatDateTime } from "../format";
+import { AddUrlForm } from "./AddUrlForm";
 import { ErrorMessage } from "./ErrorMessage";
 import { ParseStatusBadge, SourceStatusBadge } from "./StatusBadge";
 
-export function SourcesSection({ caseId }: { caseId: string }) {
+export function SourcesSection({ caseId, archived }: { caseId: string; archived: boolean }) {
   const [data, setData] = useState<SourceList | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [version, setVersion] = useState(0);
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
-    const controller = new AbortController();
     setData(null);
-    setError(null);
-    listSources(caseId, controller.signal).then(setData, (e: unknown) => {
-      if (!controller.signal.aborted) setError(e);
-    });
-    return () => controller.abort();
   }, [caseId]);
+
+  // Load on mount, after a submission, and on each poll. Old data stays visible meanwhile.
+  useEffect(() => {
+    const controller = new AbortController();
+    listSources(caseId, controller.signal).then(
+      (result) => {
+        setData(result);
+        setError(null);
+      },
+      (e: unknown) => {
+        if (!controller.signal.aborted) setError(e);
+      },
+    );
+    return () => controller.abort();
+  }, [caseId, version]);
+
+  const busy = data?.items.some((s) => isInProgress(s)) ?? false;
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setTimeout(reload, POLL_MS);
+    return () => clearTimeout(timer);
+  }, [busy, data, reload]);
 
   return (
     <section className="sources" aria-labelledby="sources-heading">
       <h3 id="sources-heading">Sources</h3>
+      {!archived && <AddUrlForm caseId={caseId} onSubmitted={reload} />}
       <ErrorMessage error={error} />
       {!data && !error && <p className="muted">Loading sources…</p>}
       {data && data.items.length === 0 && (
         <p className="muted">
-          No sources yet. Adding URLs, files, and feeds becomes available in the next steps of
-          Phase 2.
+          {archived ? "This case has no sources." : "No sources yet. Add a URL to start."}
         </p>
       )}
       {data && data.items.length > 0 && (

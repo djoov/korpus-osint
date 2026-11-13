@@ -1,6 +1,6 @@
 # Fetch Policy — Korpus
 
-- Status: **Accepted** (2026-11-11). Implemented progressively in Phase 2 milestones 2B–2D.
+- Status: **Accepted** (2026-11-11). Implemented for manual URLs in Milestone 2B (`backend/app/ingestion/`); feeds follow in 2D.
 - Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, and articles linked from feeds. Later adapters (GDELT, Wikidata) must use the same fetcher.
 
 Fetched content and uploads are **untrusted input**. They are stored and parsed as data, never executed, rendered as HTML, or followed as instructions.
@@ -88,3 +88,9 @@ Two submissions with the same canonical URL in the same case are the same source
 
 ## 10. Logging
 Fetch logs record `source_id`, host, status code, bytes, content type, duration, and outcome. They **never** record query strings, full URLs, or response bodies, because query strings can carry tokens or personal data.
+
+## 11. Implementation notes (Milestone 2B)
+- Python's `ipaddress.is_global` treats multicast, the NAT64 prefix `64:ff9b::/96`, and the IPv4-compatible form `::a.b.c.d` as global. `is_public_ip` therefore also rejects multicast and checks the IPv4 address embedded in IPv4-mapped, 6to4, NAT64, and IPv4-compatible forms.
+- Host names without a dot and names ending in `.localhost`, `.local`, `.internal`, `.home.arpa` are rejected at submission; everything else is checked at connect time.
+- Policy failures while fetching robots.txt (`blocked_address`, `url_not_allowed`, `too_many_redirects`) fail the page permanently with the same code. Only transient robots.txt failures become `robots_unavailable` and are retried. (Found in the live check with `127.0.0.1.nip.io`.)
+- A refetch that fails keeps the source `captured` (earlier captures stay valid) and records the error code on it.

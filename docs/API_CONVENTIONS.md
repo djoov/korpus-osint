@@ -57,8 +57,8 @@ Every error response has the same body:
 | 403 | `client_header_missing` |
 | 404 | `not_found` (unknown route), `case_not_found`, `source_not_found`, `document_not_found` |
 | 405 | `method_not_allowed` (with an `Allow` header) |
-| 409 | `case_archived` |
-| 422 | `validation_error` |
+| 409 | `case_archived`, `capture_in_progress`, `source_not_failed`, `source_not_captured`, `not_fetchable` |
+| 422 | `validation_error`, `url_not_allowed` (with `details.reason`: `scheme`, `credentials`, `port`, `host`, `length`) |
 | 503 | `database_unavailable` |
 
 ## Logging

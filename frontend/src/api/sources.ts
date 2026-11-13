@@ -106,3 +106,41 @@ export function getDocumentText(id: string, signal?: AbortSignal): Promise<Docum
 export function sourceLabel(s: SourceBase): string {
   return s.title ?? s.original_filename ?? s.submitted_url ?? "Untitled source";
 }
+
+export interface SourceSubmission {
+  source: SourceDetail;
+  duplicate: boolean;
+}
+
+export function submitUrl(caseId: string, url: string): Promise<SourceSubmission> {
+  return apiRequest<SourceSubmission>(`/cases/${encodeURIComponent(caseId)}/sources`, {
+    method: "POST",
+    body: { url },
+  });
+}
+
+export function retrySource(id: string): Promise<SourceDetail> {
+  return apiRequest<SourceDetail>(`/sources/${encodeURIComponent(id)}/retry`, { method: "POST" });
+}
+
+export function refetchSource(id: string): Promise<SourceDetail> {
+  return apiRequest<SourceDetail>(`/sources/${encodeURIComponent(id)}/refetch`, {
+    method: "POST",
+  });
+}
+
+/** Sources still being worked on; their views refresh until this turns false. */
+export function isInProgress(s: { status: SourceStatus }, job?: Job | null): boolean {
+  return (
+    s.status === "pending" ||
+    s.status === "fetching" ||
+    job?.status === "queued" ||
+    job?.status === "running"
+  );
+}
+
+export function canFetch(s: { source_type: SourceType; submitted_url: string | null }): boolean {
+  return (s.source_type === "web_page" || s.source_type === "rss_item") && !!s.submitted_url;
+}
+
+export const POLL_MS = 2000;

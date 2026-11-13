@@ -26,9 +26,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(settings.log_level)
     engine = build_engine(settings)
     session_factory = build_session_factory(engine)
+    blob_store = LocalBlobStore(settings.storage_dir)
     worker = Worker(
         session_factory,
-        build_handlers(),
+        build_handlers(settings, blob_store),
         threads=settings.worker_threads,
         poll_interval_s=settings.worker_poll_interval_s,
     )
@@ -46,7 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = session_factory
-    app.state.blob_store = LocalBlobStore(settings.storage_dir)
+    app.state.blob_store = blob_store
     app.state.worker = worker
 
     register_error_handlers(app)

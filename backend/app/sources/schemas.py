@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 SourceTypeValue = Literal["web_page", "rss_item", "news_article", "upload"]
 SourceStatusValue = Literal["pending", "fetching", "captured", "failed"]
@@ -92,6 +92,17 @@ class SourceDetail(_SourceBase):
     last_attempt_at: datetime | None
     documents: list[DocumentRead]
     latest_job: JobRead | None
+
+
+class SourceUrlIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(min_length=1, max_length=4096)
+
+
+class SourceSubmission(BaseModel):
+    source: SourceDetail
+    duplicate: bool = Field(description="True if the case already had this URL.")
 
 
 class DocumentText(BaseModel):

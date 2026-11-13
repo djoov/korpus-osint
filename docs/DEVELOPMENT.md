@@ -104,8 +104,14 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | GET | `/api/cases/{id}/sources?status&source_type&limit&offset` | A case's sources, newest first, with the latest capture's parse status. |
 | GET | `/api/sources/{id}` | Provenance, all captures (documents), latest job. |
 | GET | `/api/documents/{id}/text` | Extracted text of one capture. |
+| POST | `/api/cases/{id}/sources` `{"url": "…"}` | Add a public URL: `202` and a queued fetch, or `200` with `"duplicate": true`. Forbidden URLs: `422 url_not_allowed` with `details.reason`. |
+| POST | `/api/sources/{id}/retry` | Queue another attempt for a failed source (`202`). |
+| POST | `/api/sources/{id}/refetch` | Queue a new capture of a captured source; earlier captures stay (`202`). |
 
-Sources can only be read so far; adding URLs, uploads, and feeds arrives in Milestones 2B–2D.
+Uploads and feeds arrive in Milestones 2C and 2D.
+
+### How a URL is fetched
+The worker follows `FETCH_POLICY.md`: robots.txt first, then the page. The host is resolved and every address checked when the socket opens, so a name that points at `127.0.0.1` (for example `127.0.0.1.nip.io`) is refused with `blocked_address`. HTML goes through trafilatura (main text plus title, author, site name, date); `text/plain` is decoded; a PDF is stored and waits for the PDF parser in Milestone 2C (`parse_status: pending`).
 
 Conventions (errors, paging, headers): [`API_CONVENTIONS.md`](API_CONVENTIONS.md).
 
@@ -158,7 +164,12 @@ What is covered:
 - Blob store: hashing, de-duplication, size limit, temp-file cleanup, rejected malformed keys.
 - Job queue and worker: claiming, future jobs, lease expiry, stale-worker fencing, backoff and `Retry-After` cap, permanent failures, rollback of failed handler work, unknown kinds, abandoned jobs, 4 threads processing 20 jobs exactly once.
 - Source read API: listing, filters, paging, latest parse status, provenance detail, missing original file, extracted text.
-- Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display.
+- URL policy: schemes, ports, credentials, local names, every blocked address class (including IPv4 hidden in IPv6, NAT64, 6to4, multicast), canonicalization.
+- Fetcher: redirects re-checked per hop, https→http downgrade, redirect limit, status-code mapping, `Retry-After`, size limits before and after decompression (gzip bomb), sniffing, cookies never sent back, total deadline, per-host politeness, connect-time guard with DNS rebinding, and real sockets through the httpx2 transport (proxy variables ignored).
+- robots.txt: agent rules, missing file, server errors (transient), policy errors (permanent), one-hour cache.
+- Extraction: article text without navigation or scripts, metadata, legacy encodings, BOMs, binary rejection, normalization.
+- URL ingestion end to end with the database: submit, duplicates, rejections with reasons, capture with provenance, plain text, PDF waiting for 2C, permanent and transient failures, retry, refetch history, robots and blocked hosts.
+- Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), polling that stops when work is done, Retry and Fetch again.
 
 ## Configuration
 
@@ -177,6 +188,8 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_PORT` | `8000` | 1–65535 |
 | `KORPUS_STORAGE_DIR` | `data/storage` | Original files. Relative paths start at the repository root. |
 | `KORPUS_WORKER_THREADS` | `2` | 0–8 background worker threads; `0` disables the worker. |
+| `KORPUS_FETCH_CONNECT_TIMEOUT_S` / `_READ_TIMEOUT_S` / `_TOTAL_TIMEOUT_S` | `5` / `15` / `30` | Fetch time limits (seconds). |
+| `KORPUS_FETCH_MAX_HTML_BYTES` / `_MAX_PDF_BYTES` | 10 MB / 25 MB | Size limits, measured after decompression. |
 | `KORPUS_ALLOW_REMOTE` | `false` | `true` permits a non-loopback `KORPUS_HOST`. Korpus has no authentication (ADR-0003); only use this if you accept that risk. |
 
 ## Logging
@@ -201,10 +214,12 @@ The backend writes one JSON object per line to stderr, including uvicorn's serve
 - `sqlalchemy`: approved ORM (`TECH_STACK.md`). Used in synchronous mode: one local user does not need async database access, and FastAPI runs sync handlers in a threadpool.
 - `alembic`: schema migrations for SQLAlchemy (ADR-0004).
 - `psycopg[binary]`: PostgreSQL driver (psycopg 3). The `binary` extra ships prebuilt wheels, so no C toolchain is needed on Windows.
+- `httpx2`: HTTP client for fetching. Its connection pool accepts a custom network backend, which is where the connect-time address check lives. FastAPI's `TestClient` uses it too.
+- `trafilatura`: main-text and metadata extraction from HTML (Apache-2.0). Brings `lxml`, `htmldate`, `justext`, `courlan`. Only its parser is used, never its downloader.
+- `charset-normalizer`: encoding detection for text without a declared charset.
 
 **Backend development**
 - `pytest`: approved test runner.
-- `httpx2`: HTTP client required by FastAPI's `TestClient`. Starlette deprecated `httpx` for this use.
 - `ruff`: lint and format in one fast tool.
 
 **Frontend runtime**
