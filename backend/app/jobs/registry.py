@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 
 from app.core.config import Settings
+from app.feeds.poller import PollFeedHandler
 from app.ingestion.fetcher import FetchLimits, SafeFetcher
 from app.ingestion.handlers import FetchSourceHandler, ParseDocumentHandler
 from app.ingestion.robots import RobotsCache
@@ -19,6 +20,7 @@ def build_fetcher(settings: Settings) -> SafeFetcher:
             total_timeout_s=settings.fetch_total_timeout_s,
             max_html_bytes=settings.fetch_max_html_bytes,
             max_pdf_bytes=settings.fetch_max_pdf_bytes,
+            max_feed_bytes=settings.fetch_max_feed_bytes,
         )
     )
     fetcher.robots = RobotsCache(fetcher)  # robots.txt itself is fetched without a robots check
@@ -26,7 +28,11 @@ def build_fetcher(settings: Settings) -> SafeFetcher:
 
 
 def build_handlers(settings: Settings, blobs: BlobStore) -> Mapping[str, JobHandler]:
+    # One fetcher for every kind, so the per-host politeness delay and the robots.txt
+    # cache are shared between article fetches and feed polls.
+    fetcher = build_fetcher(settings)
     return {
-        JobKind.FETCH_SOURCE.value: FetchSourceHandler(build_fetcher(settings), blobs),
+        JobKind.FETCH_SOURCE.value: FetchSourceHandler(fetcher, blobs),
         JobKind.PARSE_DOCUMENT.value: ParseDocumentHandler(blobs, settings.parse_max_pdf_pages),
+        JobKind.POLL_FEED.value: PollFeedHandler(fetcher, settings.feed_max_entries_per_poll),
     }

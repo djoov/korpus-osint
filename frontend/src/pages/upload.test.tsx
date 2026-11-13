@@ -18,6 +18,7 @@ const summary: SourceSummary = {
   source_name: null,
   submitted_url: null,
   original_filename: "laporan.pdf",
+  feed_id: null,
   status: "captured",
   error_code: null,
   published_at: null,

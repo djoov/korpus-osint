@@ -44,8 +44,13 @@ def list_sources(
     source_type: SourceTypeValue | Literal["all"] = "all",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    feed_id: Annotated[
+        uuid.UUID | None, Query(description="Only sources collected from this feed.")
+    ] = None,
 ) -> SourceList:
-    items, total = service.list_sources(session, case_id, status, source_type, limit, offset)
+    items, total = service.list_sources(
+        session, case_id, status, source_type, limit, offset, feed_id
+    )
     return SourceList(items=items, total=total, limit=limit, offset=offset)
 
 

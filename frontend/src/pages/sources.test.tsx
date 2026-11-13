@@ -19,6 +19,7 @@ const summary: SourceSummary = {
   source_name: "Example News",
   submitted_url: "https://example.org/a",
   original_filename: null,
+  feed_id: null,
   status: "captured",
   error_code: null,
   published_at: "2026-11-09T08:00:00Z",

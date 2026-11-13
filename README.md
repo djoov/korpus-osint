@@ -34,7 +34,7 @@ See [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
 
 ## Development status
 - **Implemented:** Phase 0, repository foundation. Phase 1, case management: create, list, view, edit, archive, and reopen cases in the web UI, stored in PostgreSQL.
-- **In progress:** Phase 2, source and document ingestion. Done: 2A (storage, job worker, source views), 2B (add a public URL: safe fetch, robots.txt, text and metadata extraction), and 2C (PDF and TXT upload, PDF text extraction). Next: 2D, RSS/Atom feeds.
+- **In progress:** Phase 2, source and document ingestion. Done: 2A (storage, job worker, source views), 2B (add a public URL: safe fetch, robots.txt, text and metadata extraction), 2C (PDF and TXT upload, PDF text extraction), and 2D (RSS/Atom feeds, polled on demand). Phase 2 closes after review; next is Phase 3, RAG indexing.
 
 Per-phase status is tracked in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 

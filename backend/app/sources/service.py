@@ -1,4 +1,4 @@
-"""Read access to sources and documents. Ingestion (writes) arrives in 2B–2D."""
+"""Read access to sources and documents. Writes live in `ingest.py` and `upload.py`."""
 
 import uuid
 from typing import Any, Literal
@@ -43,9 +43,12 @@ def list_sources(
     source_type: SourceTypeValue | Literal["all"],
     limit: int,
     offset: int,
+    feed_id: uuid.UUID | None = None,
 ) -> tuple[list[SourceSummary], int]:
     get_case(session, case_id)  # 404 for unknown cases
     query = select(Source).where(Source.case_id == case_id)
+    if feed_id is not None:
+        query = query.where(Source.feed_id == feed_id)
     if status != "all":
         query = query.where(Source.status == status)
     if source_type != "all":

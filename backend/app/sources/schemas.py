@@ -62,6 +62,7 @@ class _SourceBase(BaseModel):
     source_name: str | None
     submitted_url: str | None
     original_filename: str | None
+    feed_id: uuid.UUID | None
     status: SourceStatusValue
     error_code: str | None
     published_at: datetime | None

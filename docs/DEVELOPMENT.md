@@ -101,7 +101,7 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | PATCH | `/api/cases/{id}` | Edit title, description, objective, scope. Archived cases return `409`. |
 | POST | `/api/cases/{id}/archive` | Archive (idempotent). |
 | POST | `/api/cases/{id}/reopen` | Reopen (idempotent). |
-| GET | `/api/cases/{id}/sources?status&source_type&limit&offset` | A case's sources, newest first, with the latest capture's parse status. |
+| GET | `/api/cases/{id}/sources?status&source_type&feed_id&limit&offset` | A case's sources, newest first, with the latest capture's parse status. `feed_id` limits the list to one feed's sources. |
 | GET | `/api/sources/{id}` | Provenance, all captures (documents), latest job. |
 | GET | `/api/documents/{id}/text` | Extracted text of one capture. |
 | POST | `/api/cases/{id}/sources` `{"url": "…"}` | Add a public URL: `202` and a queued fetch, or `200` with `"duplicate": true`. Forbidden URLs: `422 url_not_allowed` with `details.reason`. |
@@ -109,7 +109,10 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | POST | `/api/sources/{id}/refetch` | Queue a new capture of a captured source; earlier captures stay (`202`). |
 | POST | `/api/cases/{id}/uploads` (multipart, field `file`) | Upload one PDF or `.txt` file: `201` and a queued parse, or `200` with `"duplicate": true` for the same bytes in the same case. |
 
-Feeds arrive in Milestone 2D.
+| GET | `/api/cases/{id}/feeds?limit&offset` | A case's feeds with the last poll's result, source count, and latest poll job. |
+| POST | `/api/cases/{id}/feeds` `{"url": "…"}` | Register an RSS or Atom feed: `202` and a queued first poll, or `200` with `"duplicate": true`. Same URL rules as sources. |
+| GET | `/api/feeds/{id}` | One feed. |
+| POST | `/api/feeds/{id}/poll` | Poll now (`202`). `409 poll_in_progress` while a poll is queued or running. |
 
 ### How a URL is fetched
 The worker follows `FETCH_POLICY.md`: robots.txt first, then the page. The host is resolved and every address checked when the socket opens, so a name that points at `127.0.0.1` (for example `127.0.0.1.nip.io`) is refused with `blocked_address`. HTML goes through trafilatura (main text plus title, author, site name, date); `text/plain` is decoded. A PDF is stored and handed to a `parse_document` job, the same one uploads use.
@@ -121,6 +124,13 @@ The worker follows `FETCH_POLICY.md`: robots.txt first, then the page. The host 
 4. The source is `captured` at once. A `parse_document` job extracts the text; the list and source page update when it finishes.
 
 PDF text comes from PDFium (`pypdfium2`). Pages are joined with a form feed, which the text viewer shows as page markers. A PDF with no text layer (a scan) ends as `empty` ("No text found"); OCR is not part of the MVP. Password-protected PDFs, unreadable files, and PDFs over `KORPUS_PARSE_MAX_PDF_PAGES` end as `failed` with the reason in `parse_error`. The PDF's title and author fill empty source fields; its creation date is not a publication date and is not used as one. The file name is shown but never used as a path or written to logs.
+
+### How a feed is polled
+Feeds are polled only on demand: once when registered, then whenever the user chooses **Poll now**. There is no schedule.
+1. The feed URL is fetched under the same policy as a page (robots.txt, address checks, limits; 5 MB). After the first success, `If-None-Match`/`If-Modified-Since` are sent; `304 Not Modified` ends the poll with 0 new sources.
+2. RSS 2.0, RSS 1.0 (RDF), and Atom are parsed with lxml, without DTDs, entity expansion, or network access. A web page given as a feed fails with a clear message.
+3. The 50 newest entries with an http(s) link (`KORPUS_FEED_MAX_ENTRIES_PER_POLL`) become `rss_item` sources, unless their canonical URL is already in the case (from any feed or added by hand). Each takes title, author, and publication date from the feed, the feed title as publisher, and a queued `fetch_source` job: the article is then captured exactly like a manual URL.
+4. Links to private or local addresses are skipped. RSS `<author>` e-mail addresses are not stored; a name in parentheses is.
 
 Conventions (errors, paging, headers): [`API_CONVENTIONS.md`](API_CONVENTIONS.md).
 
@@ -144,7 +154,7 @@ uv run alembic downgrade -1            # undo the last migration
 - **Original files** (uploads, fetched pages) live in `KORPUS_STORAGE_DIR` (default `data/storage`), named by their SHA-256 (ADR-0005). A backup needs both this folder and the database. If a file goes missing, the source page shows "Original file missing".
 - **Background jobs** run in worker threads inside the backend process (ADR-0006). Jobs are rows in `ingestion_job`, so they survive restarts; a job interrupted by a crash is picked up again after its 5-minute lease expires.
 - Inspect the queue: `SELECT kind, status, attempts, error_code, next_attempt_at FROM ingestion_job ORDER BY created_at DESC LIMIT 20;`
-- Handlers exist for `fetch_source` and `parse_document`. A job of any other kind fails with `no_handler`.
+- Handlers exist for `fetch_source`, `parse_document`, and `poll_feed`. A job of any other kind fails with `no_handler`. All fetching jobs share one fetcher, so the one-request-per-second-per-host limit covers feed polls and article fetches together.
 - PDF parsing takes turns across worker threads (PDFium is not thread-safe). A 194-page, 2.8 MB PDF parses in about one second.
 
 ## Tests and checks
@@ -182,7 +192,11 @@ What is covered:
 - PDF extraction: page separators, empty pages, scans without text, metadata, unreadable files, page limit.
 - Uploads end to end: PDF and text parsed, duplicates within a case, independence across cases, file-name reduction, type detection by content, empty file, missing file field, two files, archived and unknown cases, client header, size limits (before reading and per type), missing `Content-Length`, missing or tampered original, PDF by URL parsed by the same job, Fetch again refused while parsing; migration `0003` queues parsing for PDFs captured in 2B.
 - Logging: HTTP client libraries cannot write full URLs.
-- Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), polling that stops when work (including text extraction) is done, Retry and Fetch again.
+- HTML extraction gives the same text for the same page every time (regression for trafilatura's process-wide deduplication).
+- Feed parsing: RSS 2.0, RSS 1.0, Atom, relative links and `xml:base`, guid permalinks, e-mail-only authors, escaped HTML in titles, dates (RFC 822, ISO 8601, no zone, invalid), external entities not resolved, entity-expansion bomb, web pages and other XML refused, newest-entry selection.
+- Fetcher for feeds: validators, `304` only for conditional requests, only conditional headers can be added, mislabeled feeds recognized by content, web page explained, feed size limit.
+- Feeds end to end: register, duplicate, other case, forbidden URLs, archived and unknown cases, client header, poll creates sources that are then captured (feed metadata wins), sources per feed, second poll adds only new entries, `304` path, entry already in the case, 50-newest limit, private links skipped, poll refused while queued or archived, queued poll after archiving, permanent and transient failures, recovery, robots.txt, no URLs in logs; migration `0004` downgrade keeps feed sources.
+- Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), Feeds (add, refused address, duplicate, Poll now, refresh of the sources list when a poll ends, failure reason, read-only when archived), polling that stops when work (including text extraction) is done, Retry and Fetch again.
 
 ## Configuration
 
@@ -205,6 +219,8 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_FETCH_MAX_HTML_BYTES` / `_MAX_PDF_BYTES` | 10 MB / 25 MB | Size limits, measured after decompression. |
 | `KORPUS_UPLOAD_MAX_PDF_BYTES` / `_MAX_TEXT_BYTES` | 25 MB / 10 MB | Upload size limits. The UI checks the defaults before sending. |
 | `KORPUS_PARSE_MAX_PDF_PAGES` | `2000` | Larger PDFs are stored but not parsed (`parse_status: failed`). |
+| `KORPUS_FETCH_MAX_FEED_BYTES` | 5 MB | Feed document size limit. |
+| `KORPUS_FEED_MAX_ENTRIES_PER_POLL` | `50` | Newest entries taken per poll. |
 | `KORPUS_ALLOW_REMOTE` | `false` | `true` permits a non-loopback `KORPUS_HOST`. Korpus has no authentication (ADR-0003); only use this if you accept that risk. |
 
 ## Logging

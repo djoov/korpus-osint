@@ -47,7 +47,11 @@ def extract_html(data: bytes, declared_charset: str | None = None) -> Extraction
             include_tables=True,
             include_links=False,
             include_images=False,
-            deduplicate=True,
+            # trafilatura's deduplication keeps a process-wide cache and drops paragraphs
+            # it has seen more than twice, so the same page captured a third time (a
+            # refetch, or the same article in another case) came out empty. The same
+            # bytes must always give the same text.
+            deduplicate=False,
         )
         meta = trafilatura.extract_metadata(html)
     except Exception as exc:  # parser bugs on hostile markup must not crash the job

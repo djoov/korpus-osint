@@ -80,6 +80,8 @@ class Source(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_at_raw: Mapped[str | None] = mapped_column(Text)
     original_filename: Mapped[str | None] = mapped_column(Text)
+    # The feed that produced an `rss_item` source (DATA_MODEL.md §5.9 b).
+    feed_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feed.id"))
     status: Mapped[str] = mapped_column(Text, default=SourceStatus.PENDING.value)
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
@@ -100,6 +102,7 @@ class Source(Base):
             postgresql_where=text("canonical_url IS NOT NULL"),
         ),
         Index(None, "case_id", "created_at"),
+        Index(None, "feed_id"),
     )
 
 

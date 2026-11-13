@@ -83,3 +83,49 @@ def test_0003_queues_parsing_for_pending_pdfs(clean_db: Engine) -> None:
             text("SELECT document_id FROM ingestion_job WHERE status = 'queued'")
         ).scalars()
         assert list(queued) == [pending]
+
+
+def test_0004_downgrade_keeps_feed_sources_and_drops_polls(clean_db: Engine) -> None:
+    case_id, feed_id, source_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with clean_db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO investigation_case (id, title, status, created_at, updated_at)"
+                " VALUES (:id, 't', 'active', now(), now())"
+            ),
+            {"id": case_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO feed (id, case_id, submitted_url, canonical_url, status,"
+                " created_at, updated_at) VALUES (:id, :case, 'https://x.example.org/rss',"
+                " 'https://x.example.org/rss', 'active', now(), now())"
+            ),
+            {"id": feed_id, "case": case_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO source (id, case_id, feed_id, source_type, retrieval_method,"
+                " status, created_at, updated_at) VALUES (:id, :case, :feed, 'rss_item',"
+                " 'rss_feed', 'pending', now(), now())"
+            ),
+            {"id": source_id, "case": case_id, "feed": feed_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO ingestion_job (id, case_id, kind, feed_id, status, attempts,"
+                " max_attempts, next_attempt_at, created_at) VALUES (:id, :case, 'poll_feed',"
+                " :feed, 'queued', 0, 3, now(), now())"
+            ),
+            {"id": uuid.uuid4(), "case": case_id, "feed": feed_id},
+        )
+
+    run_migrations(clean_db, "0003", downgrade=True)
+
+    try:
+        with clean_db.connect() as conn:
+            assert "feed" not in inspect(conn).get_table_names()
+            assert conn.scalar(text("SELECT count(*) FROM ingestion_job")) == 0
+            assert conn.scalar(text("SELECT source_type FROM source")) == "rss_item"
+    finally:
+        run_migrations(clean_db)

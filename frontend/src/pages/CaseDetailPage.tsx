@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 
 import { type Case, type CaseFields, archiveCase, getCase, reopenCase, updateCase } from "../api/cases";
 import { ApiError } from "../api/client";
 import { CaseForm } from "../components/CaseForm";
 import { ErrorMessage } from "../components/ErrorMessage";
+import { FeedsSection } from "../components/FeedsSection";
 import { SourcesSection } from "../components/SourcesSection";
 import { formatDateTime } from "../format";
 
@@ -24,6 +25,8 @@ export function CaseDetailPage() {
   const [actionError, setActionError] = useState<unknown>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sourcesRefresh, setSourcesRefresh] = useState(0);
+  const refreshSources = useCallback(() => setSourcesRefresh((n) => n + 1), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -134,7 +137,8 @@ export function CaseDetailPage() {
         </div>
       )}
 
-      <SourcesSection caseId={kase.id} archived={archived} />
+      <SourcesSection caseId={kase.id} archived={archived} refreshKey={sourcesRefresh} />
+      <FeedsSection caseId={kase.id} archived={archived} onSourcesChanged={refreshSources} />
     </section>
   );
 }

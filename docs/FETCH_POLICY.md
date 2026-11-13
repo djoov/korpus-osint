@@ -1,6 +1,6 @@
 # Fetch Policy — Korpus
 
-- Status: **Accepted** (2026-11-11). Implemented for manual URLs in Milestone 2B (`backend/app/ingestion/`) and for uploads in 2C (`backend/app/sources/upload.py`); feeds follow in 2D.
+- Status: **Accepted** (2026-11-11). Implemented for manual URLs in Milestone 2B (`backend/app/ingestion/`), for uploads in 2C (`backend/app/sources/upload.py`), and for feeds in 2D (`backend/app/feeds/`).
 - Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, and articles linked from feeds. Later adapters (GDELT, Wikidata) must use the same fetcher.
 
 Fetched content and uploads are **untrusted input**. They are stored and parsed as data, never executed, rendered as HTML, or followed as instructions.
@@ -102,3 +102,12 @@ Fetch logs record `source_id`, host, status code, bytes, content type, duration,
 - Upload type detection: bytes starting with `%PDF-` are a PDF regardless of name; otherwise the part must be declared `text/plain` or named `*.txt` and have no NUL byte in its first 64 KB (UTF-16 with a BOM is allowed). HTML is not accepted as an upload.
 - A PDF fetched by URL is stored by `fetch_source` and parsed by a separate `parse_document` job, the same path uploads take.
 - Before parsing, the stored bytes are re-hashed and compared with `content_sha256`; a mismatch fails the parse with `blob_corrupt`.
+
+## 13. Implementation notes (Milestone 2D)
+- A feed response labeled `text/html`, `text/plain`, or `application/octet-stream` is accepted when its first markup is `<?xml`, `<rss`, `<feed`, or `<rdf:RDF` (many servers mislabel feeds); the parser then decides. A real HTML page fails with `unsupported_content_type` and "This address serves a web page, not an RSS or Atom feed."
+- Conditional GET: only `If-None-Match` and `If-Modified-Since` can be added to a request. `304` is a result only when one of them was sent; otherwise it is an error (`http_304`). `ETag`/`Last-Modified` values over 512 characters are ignored.
+- XML is parsed by lxml with `resolve_entities=False`, `load_dtd=False`, `no_network=True`, `huge_tree=False`: no external entities (XXE), no entity expansion.
+- Feed article links pass §1 before a source is created; links that fail (for example `http://127.0.0.1/…`) are skipped and never fetched.
+- Feed polls and article fetches share one fetcher, so the per-host politeness limit (§7) applies to both together.
+- The feed document itself is not stored. ADR-0005 lists feeds among the bytes to keep, but `feed` has no storage column (`DATA_MODEL.md` §5.9 a); provenance is kept per source (`feed_id`, `adapter`, the entry's dates) and in the captured article. Storing feed snapshots needs a schema change and approval.
+- `poll_feed` errors: `feed_unreadable` (not RSS/Atom, or broken XML), `case_archived` (the case was archived while a poll was queued), plus the fetch codes of §8.

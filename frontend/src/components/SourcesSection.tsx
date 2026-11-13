@@ -8,7 +8,14 @@ import { ErrorMessage } from "./ErrorMessage";
 import { ParseStatusBadge, SourceStatusBadge } from "./StatusBadge";
 import { UploadForm } from "./UploadForm";
 
-export function SourcesSection({ caseId, archived }: { caseId: string; archived: boolean }) {
+interface Props {
+  caseId: string;
+  archived: boolean;
+  /** Changes when something else (a feed poll) may have added sources. */
+  refreshKey?: number;
+}
+
+export function SourcesSection({ caseId, archived, refreshKey = 0 }: Props) {
   const [data, setData] = useState<SourceList | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [version, setVersion] = useState(0);
@@ -31,7 +38,7 @@ export function SourcesSection({ caseId, archived }: { caseId: string; archived:
       },
     );
     return () => controller.abort();
-  }, [caseId, version]);
+  }, [caseId, version, refreshKey]);
 
   const busy = data?.items.some((s) => isInProgress(s)) ?? false;
   useEffect(() => {
@@ -53,7 +60,7 @@ export function SourcesSection({ caseId, archived }: { caseId: string; archived:
       {!data && !error && <p className="muted">Loading sources…</p>}
       {data && data.items.length === 0 && (
         <p className="muted">
-          {archived ? "This case has no sources." : "No sources yet. Add a URL or upload a document to start."}
+          {archived ? "This case has no sources." : "No sources yet. Add a URL, upload a document, or add a feed to start."}
         </p>
       )}
       {data && data.items.length > 0 && (

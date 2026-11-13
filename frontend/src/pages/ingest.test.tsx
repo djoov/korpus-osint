@@ -20,6 +20,7 @@ const summary: SourceSummary = {
   source_name: null,
   submitted_url: URL,
   original_filename: null,
+  feed_id: null,
   status: "pending",
   error_code: null,
   published_at: null,

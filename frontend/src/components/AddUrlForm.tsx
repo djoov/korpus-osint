@@ -13,7 +13,8 @@ const REASONS: Record<string, string> = {
   length: "The link is too long.",
 };
 
-function rejection(error: unknown): string {
+/** User-facing reason for a refused URL (shared by the URL and feed forms). */
+export function urlRejection(error: unknown): string {
   if (error instanceof ApiError && error.code === "url_not_allowed") {
     const reason = (error.details as { reason?: string } | undefined)?.reason;
     return (reason && REASONS[reason]) ?? error.message;
@@ -47,7 +48,7 @@ export function AddUrlForm({ caseId, onSubmitted }: Props) {
       }
       onSubmitted(result);
     } catch (e) {
-      setError(rejection(e));
+      setError(urlRejection(e));
     } finally {
       setBusy(false);
     }

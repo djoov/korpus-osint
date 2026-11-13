@@ -15,7 +15,7 @@ import logging
 import socket
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from email.utils import parsedate_to_datetime
@@ -162,6 +162,25 @@ class FetchResult:
     charset: str | None  # from the Content-Type header, if any
     body: bytes
     redirects: int
+    # Validators for conditional requests (feeds). A 304 result has an empty body.
+    etag: str | None = None
+    last_modified: str | None = None
+
+    @property
+    def not_modified(self) -> bool:
+        return self.status == 304
+
+
+_VALIDATOR_MAX = 512
+
+
+def _validators(response: httpx2.Response) -> tuple[str | None, str | None]:
+    etag = response.headers.get("etag") or None
+    modified = response.headers.get("last-modified") or None
+    return (
+        etag if etag and len(etag) <= _VALIDATOR_MAX else None,
+        modified if modified and len(modified) <= _VALIDATOR_MAX else None,
+    )
 
 
 class RobotsChecker(Protocol):
@@ -213,6 +232,16 @@ def sniff(body: bytes, declared: str) -> str | None:
     ):
         return "text/html"
     return None
+
+
+_FEED_ROOTS = (b"<?xml", b"<rss", b"<feed", b"<rdf:rdf")
+
+
+def looks_like_feed(body: bytes) -> bool:
+    """XML whose first markup could be a feed. Many servers label feeds text/html or
+    application/octet-stream; the feed parser decides whether it really is RSS or Atom."""
+    head = body[:2048].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    return head.startswith(_FEED_ROOTS)
 
 
 _ALLOWED: dict[Purpose, frozenset[str]] = {
@@ -268,8 +297,22 @@ class SafeFetcher:
             return lim.max_feed_bytes
         return lim.max_pdf_bytes if declared == PDF else lim.max_html_bytes
 
-    def fetch(self, url: str, purpose: Purpose = "page") -> FetchResult:
-        """Fetch `url`. Raises JobError with a FETCH_POLICY §8 code on any failure."""
+    def fetch(
+        self,
+        url: str,
+        purpose: Purpose = "page",
+        conditional: Mapping[str, str] | None = None,
+    ) -> FetchResult:
+        """Fetch `url`. Raises JobError with a FETCH_POLICY §8 code on any failure.
+
+        `conditional` carries `If-None-Match` / `If-Modified-Since`; only then is a
+        `304 Not Modified` answer returned as a result (empty body) instead of an error.
+        """
+        extra_headers = {
+            k: v
+            for k, v in (conditional or {}).items()
+            if k in ("If-None-Match", "If-Modified-Since") and v
+        }
         started = self.clock()
         deadline = started + self.limits.total_timeout_s
         current = url
@@ -281,8 +324,8 @@ class SafeFetcher:
                     if purpose != "robots" and self.robots is not None:
                         self.robots.check(current)
                     self._polite(host)
-                    with client.stream("GET", current) as response:
-                        if response.is_redirect:
+                    with client.stream("GET", current, headers=extra_headers) as response:
+                        if response.is_redirect and response.status_code != 304:
                             location = response.headers.get("location", "")
                             target = urljoin(current, location)
                             if not location:
@@ -299,9 +342,23 @@ class SafeFetcher:
                                 )
                             current = target
                             continue
-                        if response.status_code >= 400:
+                        if response.status_code == 304 and extra_headers:
+                            etag, modified = _validators(response)
+                            result = FetchResult(
+                                url=url,
+                                final_url=current,
+                                status=304,
+                                content_type="",
+                                charset=None,
+                                body=b"",
+                                redirects=hop,
+                                etag=etag,
+                                last_modified=modified,
+                            )
+                        elif response.status_code >= 400 or response.status_code == 304:
                             raise _status_error(response)
-                        result = self._read(response, url, current, purpose, hop, deadline)
+                        else:
+                            result = self._read(response, url, current, purpose, hop, deadline)
                     logger.info(
                         "fetch completed",
                         extra={
@@ -357,11 +414,19 @@ class SafeFetcher:
         effective = sniff(body, declared)
         if effective is None and purpose == "robots":
             effective = TEXT
+        if purpose == "feed" and effective not in FEED_TYPES and looks_like_feed(body):
+            effective = "application/xml"
         if effective is None or effective not in _ALLOWED[purpose]:
+            if purpose == "feed" and effective in HTML_TYPES:
+                raise JobError(
+                    "unsupported_content_type",
+                    "This address serves a web page, not an RSS or Atom feed.",
+                )
             raise JobError(
                 "unsupported_content_type",
                 f"Content type {declared or 'unknown'!r} is not supported.",
             )
+        etag, modified = _validators(response)
         return FetchResult(
             url=url,
             final_url=final_url,
@@ -370,4 +435,6 @@ class SafeFetcher:
             charset=charset,
             body=body,
             redirects=hops,
+            etag=etag,
+            last_modified=modified,
         )

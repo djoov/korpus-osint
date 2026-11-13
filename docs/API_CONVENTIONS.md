@@ -56,9 +56,9 @@ Every error response has the same body:
 |---|---|
 | 400 | `invalid_host`, `bad_request` (unparseable body, or more than one file or field in an upload) |
 | 403 | `client_header_missing` |
-| 404 | `not_found` (unknown route), `case_not_found`, `source_not_found`, `document_not_found` |
+| 404 | `feed_not_found`, `not_found` (unknown route), `case_not_found`, `source_not_found`, `document_not_found` |
 | 405 | `method_not_allowed` (with an `Allow` header) |
-| 409 | `case_archived`, `capture_in_progress`, `source_not_failed`, `source_not_captured`, `not_fetchable` |
+| 409 | `case_archived`, `capture_in_progress`, `source_not_failed`, `source_not_captured`, `not_fetchable`, `poll_in_progress` |
 | 411 | `length_required` |
 | 413 | `too_large` (with `details.max_bytes` when refused before reading) |
 | 415 | `unsupported_content_type` |

@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     fetch_total_timeout_s: float = Field(default=30.0, gt=0, le=300)
     fetch_max_html_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     fetch_max_pdf_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)
+    fetch_max_feed_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    # Feeds are polled on demand; each poll takes at most this many of the newest entries.
+    feed_max_entries_per_poll: int = Field(default=50, ge=1, le=500)
 
     # Uploads (FETCH_POLICY.md §5) and parsing.
     upload_max_pdf_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)

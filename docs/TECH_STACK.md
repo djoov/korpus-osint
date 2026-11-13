@@ -56,6 +56,9 @@ Selected in Milestone 2C:
 - **PDF: `pypdfium2`** (Python binding of PDFium, the PDF engine in Chrome; Apache-2.0/BSD-3). Chosen for text quality, speed (a 194-page PDF in about one second), and prebuilt wheels for Windows. PDFium is heavily fuzzed; it runs native code on untrusted files, so input is capped by size and page count and parsing is serialized (PDFium is not thread-safe). Rejected: PyMuPDF (AGPL), pdfminer.six/pdfplumber (slow on large files), pypdf (pure Python and memory-safe, but weaker text layout and past infinite-loop bugs that would hang a worker thread). No OCR in the MVP.
 - **Uploads: `python-multipart`**, the parser FastAPI requires for `multipart/form-data`.
 
+Selected in Milestone 2D:
+- **RSS/Atom: a small parser on `lxml`** (`backend/app/feeds/parse.py`). lxml was already installed as a dependency of trafilatura and is now declared directly; no new package. It is configured without DTD loading, entity resolution, or network access. Rejected: `feedparser` (adds `sgmllib3k`, and its tolerant fallback parser and HTML sanitizer do more than Korpus needs, since only links, titles, authors, and dates are read).
+
 ## Deferred technologies
 Do not introduce these in the first MVP without an ADR:
 - Neo4j or another dedicated graph database.

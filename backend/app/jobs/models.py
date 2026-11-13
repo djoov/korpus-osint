@@ -13,6 +13,7 @@ from app.db.base import Base, utcnow
 class JobKind(StrEnum):
     FETCH_SOURCE = "fetch_source"
     PARSE_DOCUMENT = "parse_document"
+    POLL_FEED = "poll_feed"
 
 
 class JobStatus(StrEnum):
@@ -33,6 +34,7 @@ class IngestionJob(Base):
     kind: Mapped[str] = mapped_column(Text)
     source_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("source.id"))
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("document.id"))
+    feed_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feed.id"))
     status: Mapped[str] = mapped_column(Text, default=JobStatus.QUEUED.value)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=DEFAULT_MAX_ATTEMPTS)
@@ -47,16 +49,20 @@ class IngestionJob(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
-        CheckConstraint("kind IN ('fetch_source', 'parse_document')", name="kind_valid"),
+        CheckConstraint(
+            "kind IN ('fetch_source', 'parse_document', 'poll_feed')", name="kind_valid"
+        ),
         CheckConstraint(
             "status IN ('queued', 'running', 'succeeded', 'failed')", name="status_valid"
         ),
         CheckConstraint(
             "(kind = 'fetch_source' AND source_id IS NOT NULL)"
-            " OR (kind = 'parse_document' AND source_id IS NOT NULL AND document_id IS NOT NULL)",
+            " OR (kind = 'parse_document' AND source_id IS NOT NULL AND document_id IS NOT NULL)"
+            " OR (kind = 'poll_feed' AND feed_id IS NOT NULL)",
             name="target_matches_kind",
         ),
         CheckConstraint("attempts >= 0 AND max_attempts >= 1", name="attempts_valid"),
         Index(None, "status", "next_attempt_at"),
         Index(None, "source_id", "created_at"),
+        Index(None, "feed_id", "created_at"),
     )

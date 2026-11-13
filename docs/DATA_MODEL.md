@@ -58,7 +58,7 @@ erDiagram
 | `entity`, `claim`, `event`, `relationship`, `evidence_span` + link tables | analysis | 6 | Sketch, refined before Phase 6 |
 | `note` | analysis (human) | unscheduled | Sketch |
 | `ingestion_job` | application | 2 | Implemented (2A, ADR-0006) |
-| `feed`, `source.feed_id` | source acquisition | 2 | Planned (2D, §5.9) |
+| `feed`, `source.feed_id` | source acquisition | 2 | Implemented (2D, §5.9) |
 
 ## 4. Source vs Document
 
@@ -225,6 +225,9 @@ Constraint `UNIQUE (case_id, canonical_url)`.
 - HTML pages usually state only a calendar date: `published_at` stores it as 00:00 UTC and `published_at_raw` keeps the date as extracted.
 - A form feed in non-PDF text becomes a line break, so `\f` in `extracted_text` always means a PDF page boundary.
 - `rss_item` sources take `title`, `author`, `published_at(_raw)` from the feed entry. The article page is fetched like a manual URL; metadata extracted from the page fills only fields the feed left empty.
+- (2D) `rss_item` sources also take `source_name` from the feed title and `adapter = rss/0.1`. Atom `updated` is not a publication date: only `published` (or Dublin Core `date`) fills `published_at`; `updated` is used only to pick the newest entries. A bare e-mail address in RSS `<author>` is not stored.
+- (2D) An entry whose canonical URL is already a source in the case is not added again and the existing source is not changed (its `feed_id` stays as it was, including null for a URL added by hand).
+- (2D) `feed.last_new_items` counts sources the last successful poll added; `last_seen_items` counts entries in the feed. After `304 Not Modified`, `last_new_items = 0` and `last_seen_items` keeps its previous value. `etag`/`last_modified` are updated only by a successful poll.
 
 ## 6. Provenance chain, end to end
 

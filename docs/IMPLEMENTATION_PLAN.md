@@ -55,7 +55,7 @@ Milestones, each reviewed before the next starts:
 | 2A | Foundation: `source`, `document`, `ingestion_job` tables; blob store; job worker; source list/detail API and UI (read-only) | Implemented (2026-11-11) |
 | 2B | Manual URL ingestion: safe fetcher, robots.txt, HTML and plain-text extraction, add-URL UI, extracted-text viewer | Implemented (2026-11-11) |
 | 2C | PDF/TXT upload and parsing; PDFs reached by URL use the same parser | Implemented (2026-11-11) |
-| 2D | RSS/Atom feeds: register, poll on demand (≤ 50 newest entries), collect articles | Planned |
+| 2D | RSS/Atom feeds: register, poll on demand (≤ 50 newest entries), collect articles | Implemented (2026-11-13) |
 
 Deliverables:
 - Manual URL submission.

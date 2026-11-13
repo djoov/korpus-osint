@@ -14,6 +14,8 @@ interface SourceBase {
   source_name: string | null;
   submitted_url: string | null;
   original_filename: string | null;
+  /** The feed that produced an rss_item source. */
+  feed_id: string | null;
   status: SourceStatus;
   error_code: string | null;
   published_at: string | null;

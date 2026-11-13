@@ -4,6 +4,17 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 2, Milestone 2D (RSS/Atom feeds)
+- Table `feed`, column `source.feed_id`, job kind `poll_feed` (migration `0004`).
+- `POST /api/cases/{id}/feeds` (register; `202` + first poll, or `200` duplicate), `GET /api/cases/{id}/feeds`, `GET /api/feeds/{id}`, `POST /api/feeds/{id}/poll` (`409 poll_in_progress`). `GET /api/cases/{id}/sources` takes `feed_id`; sources carry `feed_id`.
+- `poll_feed` handler: conditional GET, RSS 2.0 / RSS 1.0 / Atom parsing with lxml (no DTDs, entities, or network), the 50 newest linked entries become `rss_item` sources with feed metadata and a queued article fetch; entries already in the case are skipped.
+- Fetcher: conditional requests (`ETag`/`Last-Modified`, `304`), feeds recognized by content when mislabeled, a clear error for a web page given as a feed.
+- UI: Feeds section on the case page (add feed, Poll now, last result, failure reason); the sources list refreshes when a poll ends.
+- Settings `KORPUS_FETCH_MAX_FEED_BYTES`, `KORPUS_FEED_MAX_ENTRIES_PER_POLL`. `lxml` declared as a direct dependency (already installed via trafilatura).
+
+### Fixed — found while testing 2D
+- HTML extraction used trafilatura's deduplication, whose cache is process-wide: a page extracted a fourth time (refetches, or the same article in several cases) came out empty ("No text found"). Deduplication is now off; the same bytes always give the same text.
+
 ### Added — Phase 2, Milestone 2C (PDF/TXT upload and parsing)
 - `POST /api/cases/{id}/uploads` (multipart, one `file`): PDF or plain text, type decided by content; `201` + queued parse, or `200` for the same bytes in the same case. Refused before reading when `Content-Length` is missing (`411`) or too large (`413`); `415 unsupported_content_type`, `422 empty_file` / `file_required`.
 - `parse_document` job handler: re-checks the stored file's hash, extracts text, fills empty title/author; failures are recorded on the document.

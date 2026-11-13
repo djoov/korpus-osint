@@ -440,3 +440,88 @@ def test_transport_ignores_proxy_environment(
         response = client.get(f"http://korpus-test.example:{local_server}/")
 
     assert response.status_code == 200
+
+
+# --- feeds (Milestone 2D) -----------------------------------------------------------
+
+FEED_URL = "https://news.example.org/feed.xml"
+RSS_BYTES = b"<?xml version='1.0'?><rss version='2.0'><channel><title>T</title></channel></rss>"
+
+
+def _feed_response(declared: str = "application/rss+xml", **headers: str) -> httpx2.Response:
+    return httpx2.Response(200, headers={"content-type": declared, **headers}, content=RSS_BYTES)
+
+
+def test_feed_validators_are_returned() -> None:
+    routes = Routes(
+        {
+            FEED_URL: _feed_response(
+                etag='"v1"', **{"last-modified": "Mon, 09 Nov 2026 08:00:00 GMT"}
+            )
+        }
+    )
+
+    result = make_fetcher(routes).fetch(FEED_URL, "feed")
+
+    assert (result.content_type, result.etag, result.last_modified) == (
+        "application/rss+xml",
+        '"v1"',
+        "Mon, 09 Nov 2026 08:00:00 GMT",
+    )
+    assert not result.not_modified
+
+
+def test_conditional_request_can_answer_not_modified() -> None:
+    routes = Routes({FEED_URL: httpx2.Response(304, headers={"etag": '"v1"'})})
+
+    result = make_fetcher(routes).fetch(
+        FEED_URL, "feed", conditional={"If-None-Match": '"v1"', "If-Modified-Since": ""}
+    )
+
+    assert result.not_modified
+    assert (result.body, result.etag) == (b"", '"v1"')
+    sent = routes.requests[0].headers
+    assert sent["if-none-match"] == '"v1"'
+    assert "if-modified-since" not in sent  # empty values are not sent
+
+
+def test_not_modified_without_a_conditional_request_is_an_error() -> None:
+    routes = Routes({FEED_URL: httpx2.Response(304)})
+
+    assert _error(make_fetcher(routes), FEED_URL, "feed").code == "http_304"
+
+
+def test_only_conditional_headers_can_be_added() -> None:
+    routes = Routes({FEED_URL: _feed_response()})
+
+    make_fetcher(routes).fetch(
+        FEED_URL, "feed", conditional={"Authorization": "Bearer x", "Cookie": "a=b"}
+    )
+
+    sent = routes.requests[0].headers
+    assert "authorization" not in sent
+    assert "cookie" not in sent
+
+
+@pytest.mark.parametrize("declared", ["text/html", "application/octet-stream", "text/plain", ""])
+def test_feed_with_a_wrong_label_is_recognized_by_content(declared: str) -> None:
+    routes = Routes({FEED_URL: _feed_response(declared)})
+
+    assert make_fetcher(routes).fetch(FEED_URL, "feed").content_type == "application/xml"
+
+
+def test_web_page_given_as_a_feed_is_explained() -> None:
+    routes = Routes({FEED_URL: html()})
+
+    error = _error(make_fetcher(routes), FEED_URL, "feed")
+
+    assert error.code == "unsupported_content_type"
+    assert "web page" in error.detail
+
+
+def test_feed_size_limit() -> None:
+    routes = Routes({FEED_URL: _feed_response()})
+
+    error = _error(make_fetcher(routes, max_feed_bytes=10), FEED_URL, "feed")
+
+    assert error.code == "too_large"

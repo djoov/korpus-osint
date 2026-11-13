@@ -20,6 +20,8 @@ const base: Case = {
 };
 
 const noSources = { items: [], total: 0, limit: 200, offset: 0 };
+/** The case page also lists its sources and feeds. */
+const isEmptyList = (url: string) => /\/(sources|feeds)\?limit=200$/.test(url);
 
 function renderAt(path: string) {
   return render(
@@ -62,7 +64,7 @@ describe("CasesPage", () => {
   it("creates a case with trimmed fields and opens it", async () => {
     const calls = mockFetch((call) => {
       if (call.method === "POST") return json({ ...base, title: "New case" }, 201);
-      if (call.url.endsWith("/sources?limit=200")) return json(noSources);
+      if (isEmptyList(call.url)) return json(noSources);
       if (call.url.startsWith("/api/cases/")) return json({ ...base, title: "New case" });
       return json({ items: [], total: 0, limit: 50, offset: 0 });
     });
@@ -85,7 +87,7 @@ describe("CasesPage", () => {
 describe("CaseDetailPage", () => {
   it("shows an archived case as read-only with a reopen action", async () => {
     mockFetch((call) =>
-      call.url.endsWith("/sources?limit=200")
+      isEmptyList(call.url)
         ? json(noSources)
         : json({ ...base, status: "archived", archived_at: "2026-11-10T12:00:00Z" }),
     );
@@ -102,7 +104,7 @@ describe("CaseDetailPage", () => {
       if (call.method === "POST") {
         return json({ ...base, status: "archived", archived_at: "2026-11-10T12:00:00Z" });
       }
-      return call.url.endsWith("/sources?limit=200") ? json(noSources) : json(base);
+      return isEmptyList(call.url) ? json(noSources) : json(base);
     });
     renderAt(`/cases/${base.id}`);
 

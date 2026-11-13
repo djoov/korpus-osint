@@ -13,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.security import install_request_guards
 from app.db.session import build_engine, build_session_factory
+from app.feeds.router import router as feeds_router
 from app.jobs.registry import build_handlers
 from app.jobs.worker import Worker
 from app.sources.router import router as sources_router
@@ -55,4 +56,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router, prefix=API_PREFIX)
     app.include_router(cases_router, prefix=API_PREFIX)
     app.include_router(sources_router, prefix=API_PREFIX)
+    app.include_router(feeds_router, prefix=API_PREFIX)
     return app

@@ -19,6 +19,16 @@ def test_html_extracts_article_text_without_navigation_or_scripts() -> None:
     assert result.parser.startswith("trafilatura/")
 
 
+def test_the_same_page_always_gives_the_same_text() -> None:
+    # Regression: trafilatura's process-wide deduplication emptied a page seen a third time.
+    first = extract_html(ARTICLE_HTML.encode())
+
+    again = [extract_html(ARTICLE_HTML.encode()).text for _ in range(5)]
+
+    assert first.text
+    assert again == [first.text] * 5
+
+
 def test_html_metadata_is_extracted() -> None:
     result = extract_html(ARTICLE_HTML.encode(), "utf-8")
 
