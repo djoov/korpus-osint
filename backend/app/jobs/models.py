@@ -14,6 +14,7 @@ class JobKind(StrEnum):
     FETCH_SOURCE = "fetch_source"
     PARSE_DOCUMENT = "parse_document"
     POLL_FEED = "poll_feed"
+    INDEX_DOCUMENT = "index_document"
 
 
 class JobStatus(StrEnum):
@@ -50,7 +51,8 @@ class IngestionJob(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('fetch_source', 'parse_document', 'poll_feed')", name="kind_valid"
+            "kind IN ('fetch_source', 'parse_document', 'poll_feed', 'index_document')",
+            name="kind_valid",
         ),
         CheckConstraint(
             "status IN ('queued', 'running', 'succeeded', 'failed')", name="status_valid"
@@ -58,7 +60,8 @@ class IngestionJob(Base):
         CheckConstraint(
             "(kind = 'fetch_source' AND source_id IS NOT NULL)"
             " OR (kind = 'parse_document' AND source_id IS NOT NULL AND document_id IS NOT NULL)"
-            " OR (kind = 'poll_feed' AND feed_id IS NOT NULL)",
+            " OR (kind = 'poll_feed' AND feed_id IS NOT NULL)"
+            " OR (kind = 'index_document' AND source_id IS NOT NULL AND document_id IS NOT NULL)",
             name="target_matches_kind",
         ),
         CheckConstraint("attempts >= 0 AND max_attempts >= 1", name="attempts_valid"),

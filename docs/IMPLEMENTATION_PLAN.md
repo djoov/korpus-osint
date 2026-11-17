@@ -79,7 +79,7 @@ Scope decisions: chunks never cross a PDF page; indexing starts automatically af
 
 | Milestone | Scope | Status |
 |---|---|---|
-| 3A | Migration (`vector` extension, `chunk`, `chunk_embedding`, `index_document` job kind), chunker, Ollama embedding adapter with response checks, settings, embedding status endpoint | In progress |
+| 3A | Migration (`vector` extension, `chunk`, `chunk_embedding`, `index_document` job kind), chunker, Ollama embedding adapter with response checks, settings, embedding status endpoint | Implemented (2026-11-17) |
 | 3B | `index_document` job, automatic triggers and backfill, same-text rule, API and UI (badges, chunk viewer, retry, case summary), live check | Planned |
 
 Deliverables:

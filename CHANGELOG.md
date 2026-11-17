@@ -4,6 +4,14 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 3, Milestone 3A (chunking and embedding foundation)
+- Migration `0005`: `vector` extension, tables `chunk` and `chunk_embedding` (`vector(1024)`, cosine distance, no approximate index), job kind `index_document`.
+- Chunker (`paragraph/1 target=1600 max=2400 overlap=300`): verbatim slices, PDF pages as hard boundaries, strongest-boundary packing, whole-sentence overlap, and splitting of over-long chunks.
+- Ollama embedding adapter: `truncate: false`, one input per request, checks on every response, model digest lookup without loading the model, serialized calls, loopback-only unless `KORPUS_OLLAMA_ALLOW_REMOTE`.
+- `GET /api/system/embedding`: whether indexing can run, and why not.
+- Settings `KORPUS_OLLAMA_URL`, `KORPUS_OLLAMA_ALLOW_REMOTE`, `KORPUS_OLLAMA_TIMEOUT_S`, `KORPUS_EMBEDDING_MODEL`, `KORPUS_EMBEDDING_DIMENSION`. Dependency: `pgvector` (Python).
+- Live check on the development data recorded in `RAG_DESIGN.md` §1: technical English is about 380 tokens per chunk, and base64 content needs the over-limit split.
+
 ### Added — Phase 3 design
 - `docs/RAG_DESIGN.md` accepted: BGE-M3 spike results (dimension 1024, unit vectors, silent truncation without `truncate: false`), page-bounded chunking with overlap, Ollama adapter checks, cosine distance with exact search, automatic indexing with backfill, error codes, and UI. `DATA_MODEL.md` §5.5 defers the HNSW index to Phase 4.
 

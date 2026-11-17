@@ -9,8 +9,7 @@ How to set up, run, and test Korpus locally. This document describes what is **i
 | [uv](https://docs.astral.sh/uv/) | 0.13+ | Installs Python 3.12 and backend dependencies ([ADR-0001](adr/0001-python-toolchain-uv.md)) |
 | Node.js + pnpm | Node 24, pnpm 11.5 | Frontend tooling ([ADR-0002](adr/0002-repository-layout-and-dev-topology.md)) |
 | Docker Desktop | 29+ with Compose v2+ | Runs PostgreSQL 18 + pgvector ([ADR-0004](adr/0004-local-postgres-pgvector-docker-compose.md)) |
-
-Ollama is not used yet. It is added here in the phase that needs it.
+| [Ollama](https://ollama.com) | 0.40+ | Local embeddings with BGE-M3 (`RAG_DESIGN.md`). Install the model once: `ollama pull bge-m3`. Only indexing needs it; cases and sources work without it. |
 
 ## Repository layout
 
@@ -23,12 +22,15 @@ Korpus/
 │   ├── app/
 │   │   ├── __main__.py  `python -m app` entry point (uvicorn, bind-address check)
 │   │   ├── main.py      create_app() factory
-│   │   ├── api/         health router, error handlers
+│   │   ├── api/         health and system-status routers, error handlers
 │   │   ├── cases/       case model, schemas, service, router
 │   │   ├── core/        settings, logging, errors, request guards
 │   │   ├── db/          declarative base, engine/session, model registry
+│   │   ├── feeds/       RSS/Atom feeds: model, parser, poll job, API
+│   │   ├── ingestion/   safe fetcher, robots.txt, URL policy, text extraction, job handlers
 │   │   ├── jobs/        job table, queue operations, worker threads (ADR-0006)
-│   │   ├── sources/     source and document models, read API
+│   │   ├── rag/         chunker, embedding adapter (Ollama), chunk and embedding models
+│   │   ├── sources/     source and document models, API, uploads
 │   │   └── storage/     content-addressed blob store (ADR-0005)
 │   ├── migrations/      Alembic migrations
 │   ├── tests/
@@ -95,6 +97,7 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | Liveness. Does not check the database or Ollama. |
+| GET | `/api/system/embedding` | Whether documents can be indexed: Ollama reachable, model installed and its digest, dimension as configured / declared by the model / held by the database column; `problems` explains anything missing. Does not load the model. |
 | POST | `/api/cases` | Create a case. |
 | GET | `/api/cases?status=active\|archived\|all&limit&offset` | List cases, most recently updated first. |
 | GET | `/api/cases/{id}` | One case. |
@@ -157,6 +160,9 @@ uv run alembic downgrade -1            # undo the last migration
 - Handlers exist for `fetch_source`, `parse_document`, and `poll_feed`. A job of any other kind fails with `no_handler`. All fetching jobs share one fetcher, so the one-request-per-second-per-host limit covers feed polls and article fetches together.
 - PDF parsing takes turns across worker threads (PDFium is not thread-safe). A 194-page, 2.8 MB PDF parses in about one second.
 
+### Embeddings (Ollama)
+Indexing (Phase 3) sends chunk text to Ollama at `KORPUS_OLLAMA_URL`, which must be a loopback address unless `KORPUS_OLLAMA_ALLOW_REMOTE=true`. Check readiness with `GET /api/system/embedding`. The first request after Ollama loads the model takes up to a minute (`KORPUS_OLLAMA_TIMEOUT_S` covers it).
+
 ## Tests and checks
 
 The database must be running for backend tests that use it.
@@ -174,6 +180,8 @@ pnpm run build           # production build into frontend/dist
 ```
 
 **Backend test database.** Tests use `<KORPUS_DB_NAME>_test` (for example `korpus_test`) on the same server, never the development database. The test session creates it if missing, empties its schema, and runs all migrations. Each database test empties the tables afterwards. If PostgreSQL is not running, database tests fail with "PostgreSQL is not reachable … docker compose up -d --wait".
+
+**Ollama tests.** All adapter tests use a mocked Ollama. `tests/test_ollama_live.py` also runs against the real local Ollama with `bge-m3` (about 10 s with a cold model) and is skipped when Ollama or the model is not available.
 
 What is covered:
 - Case API: create, list, filter, paging, get, partial update, archive/reopen, read-only archived cases, validation errors, Unicode text.
@@ -196,6 +204,10 @@ What is covered:
 - Feed parsing: RSS 2.0, RSS 1.0, Atom, relative links and `xml:base`, guid permalinks, e-mail-only authors, escaped HTML in titles, dates (RFC 822, ISO 8601, no zone, invalid), external entities not resolved, entity-expansion bomb, web pages and other XML refused, newest-entry selection.
 - Fetcher for feeds: validators, `304` only for conditional requests, only conditional headers can be added, mislabeled feeds recognized by content, web page explained, feed size limit.
 - Feeds end to end: register, duplicate, other case, forbidden URLs, archived and unknown cases, client header, poll creates sources that are then captured (feed metadata wins), sources per feed, second poll adds only new entries, `304` path, entry already in the case, 50-newest limit, private links skipped, poll refused while queued or archived, queued poll after archiving, permanent and transient failures, recovery, robots.txt, no URLs in logs; migration `0004` downgrade keeps feed sources.
+- Chunker: verbatim slices, page boundaries and numbering, paragraph packing, sentence overlap (none when the last sentence is too long), whitespace and hard cuts, combining marks, CJK full stops, determinism, 300 seeded random texts checked against every invariant, splitting an over-long chunk.
+- Ollama adapter: request shape (`truncate: false`, one input), response checks (count, dimension, non-numbers, booleans, NaN, token count, non-JSON, size limit), status-code mapping, transient connection errors and timeouts, serialized calls across threads, loopback rule (refused before connecting, allowed explicitly), model lookup without loading; settings validation of the Ollama URL; real-Ollama integration test.
+- RAG schema: vectors round-trip and rank by cosine distance, wrong dimension refused, chunk checks (offsets match text, pages, token count), unique ordinal, embeddings deleted with their chunk, `index_document` job targets; migration `0005` downgrade.
+- `GET /api/system/embedding`: ready, Ollama down, model missing, dimension mismatch with model or column, generation model configured.
 - Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), Feeds (add, refused address, duplicate, Poll now, refresh of the sources list when a poll ends, failure reason, read-only when archived), polling that stops when work (including text extraction) is done, Retry and Fetch again.
 
 ## Configuration
@@ -221,6 +233,11 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_PARSE_MAX_PDF_PAGES` | `2000` | Larger PDFs are stored but not parsed (`parse_status: failed`). |
 | `KORPUS_FETCH_MAX_FEED_BYTES` | 5 MB | Feed document size limit. |
 | `KORPUS_FEED_MAX_ENTRIES_PER_POLL` | `50` | Newest entries taken per poll. |
+| `KORPUS_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL: scheme, host, port only. |
+| `KORPUS_OLLAMA_ALLOW_REMOTE` | `false` | `true` permits a non-loopback Ollama. Case text is then sent to that machine. |
+| `KORPUS_OLLAMA_TIMEOUT_S` | `180` | Per embedding request; covers loading the model. |
+| `KORPUS_EMBEDDING_MODEL` | `bge-m3` | Ollama model name. |
+| `KORPUS_EMBEDDING_DIMENSION` | `1024` | Must equal the model's output and the database column; a mismatch stops indexing. |
 | `KORPUS_ALLOW_REMOTE` | `false` | `true` permits a non-loopback `KORPUS_HOST`. Korpus has no authentication (ADR-0003); only use this if you accept that risk. |
 
 ## Logging
@@ -248,6 +265,7 @@ The backend writes one JSON object per line to stderr, including uvicorn's serve
 - `httpx2`: HTTP client for fetching. Its connection pool accepts a custom network backend, which is where the connect-time address check lives. FastAPI's `TestClient` uses it too.
 - `trafilatura`: main-text and metadata extraction from HTML (Apache-2.0). Brings `lxml`, `htmldate`, `justext`, `courlan`. Only its parser is used, never its downloader.
 - `charset-normalizer`: encoding detection for text without a declared charset.
+- `pgvector`: SQLAlchemy type for the `vector` column, so the ORM, migrations, and parameters handle embeddings correctly (MIT, no dependencies; numpy is optional and not installed).
 
 **Backend development**
 - `pytest`: approved test runner.

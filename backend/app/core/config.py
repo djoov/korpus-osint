@@ -4,6 +4,7 @@ import ipaddress
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -73,6 +74,35 @@ class Settings(BaseSettings):
     upload_max_pdf_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)
     upload_max_text_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     parse_max_pdf_pages: int = Field(default=2000, ge=1, le=100_000)
+
+    # Embeddings through a local Ollama (RAG_DESIGN.md §3). Case text is sent to this URL,
+    # so a non-loopback address is refused unless explicitly allowed.
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_allow_remote: bool = False
+    ollama_timeout_s: float = Field(default=180.0, gt=0, le=1800)
+    embedding_model: str = Field(default="bge-m3", min_length=1, pattern=r"^[\w.:/-]+$")
+    embedding_dimension: int = Field(default=1024, ge=1, le=16_000)
+
+    @field_validator("ollama_url")
+    @classmethod
+    def _plain_http_base_url(cls, value: str) -> str:
+        """Scheme, host, and optional port only: no credentials, path, query, or fragment."""
+        parts = urlsplit(value.strip())
+        try:
+            parts.port  # noqa: B018  (raises ValueError for an invalid port)
+        except ValueError as exc:
+            raise ValueError("ollama_url has an invalid port") from exc
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("ollama_url must be an http(s) URL with a host")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("ollama_url must not contain credentials, a query, or a fragment")
+        if parts.path not in ("", "/"):
+            raise ValueError("ollama_url must not contain a path")
+        return f"{parts.scheme}://{parts.netloc}"
+
+    @property
+    def ollama_is_local(self) -> bool:
+        return is_loopback(urlsplit(self.ollama_url).hostname or "")
 
     @field_validator("storage_dir")
     @classmethod

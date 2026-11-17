@@ -16,6 +16,10 @@ _VARS = (
     "KORPUS_DB_USER",
     "KORPUS_DB_PASSWORD",
     "KORPUS_DB_NAME",
+    "KORPUS_OLLAMA_URL",
+    "KORPUS_OLLAMA_ALLOW_REMOTE",
+    "KORPUS_EMBEDDING_MODEL",
+    "KORPUS_EMBEDDING_DIMENSION",
 )
 
 
@@ -118,3 +122,43 @@ def test_worker_threads_are_bounded(monkeypatch: pytest.MonkeyPatch, threads: st
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, db_password="pw")
+
+
+def test_ollama_defaults_are_local_bge_m3() -> None:
+    settings = Settings(_env_file=None, db_password="pw")
+
+    assert settings.ollama_url == "http://127.0.0.1:11434"
+    assert settings.ollama_is_local is True
+    assert settings.ollama_allow_remote is False
+    assert (settings.embedding_model, settings.embedding_dimension) == ("bge-m3", 1024)
+
+
+@pytest.mark.parametrize(
+    ("url", "normalized", "local"),
+    [
+        ("http://localhost:11434/", "http://localhost:11434", True),
+        ("http://[::1]:11434", "http://[::1]:11434", True),
+        (" https://ollama.example.org ", "https://ollama.example.org", False),
+        ("http://10.0.0.5:11434", "http://10.0.0.5:11434", False),
+    ],
+)
+def test_ollama_url_is_normalized(url: str, normalized: str, local: bool) -> None:
+    settings = Settings(_env_file=None, db_password="pw", ollama_url=url)
+    assert (settings.ollama_url, settings.ollama_is_local) == (normalized, local)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ftp://127.0.0.1",
+        "127.0.0.1:11434",
+        "http://user:pw@127.0.0.1:11434",
+        "http://127.0.0.1:11434/api",
+        "http://127.0.0.1:11434?x=1",
+        "http://127.0.0.1:99999",
+        "http://",
+    ],
+)
+def test_invalid_ollama_urls_are_refused(url: str) -> None:
+    with pytest.raises(ValidationError, match="ollama_url"):
+        Settings(_env_file=None, db_password="pw", ollama_url=url)

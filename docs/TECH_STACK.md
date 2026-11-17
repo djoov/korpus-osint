@@ -38,6 +38,8 @@ Use provider adapters so model choices can change without rewriting RAG services
 
 Do not assume vector dimensions without checking the installed model/API response. Database dimensions must match the configured model.
 
+Implemented in Phase 3 (`app/rag/ollama.py`, `RAG_DESIGN.md` §3): BGE-M3 through Ollama, dimension 1024 verified, every response checked.
+
 ### LLM adapter
 - Accept messages and retrieved context.
 - Call local Ollama or explicitly configured cloud provider.

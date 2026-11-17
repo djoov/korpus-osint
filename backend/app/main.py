@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import __version__
-from app.api import health
+from app.api import health, system
 from app.api.errors import register_error_handlers
 from app.cases.router import router as cases_router
 from app.core.config import Settings, get_settings
@@ -16,6 +16,7 @@ from app.db.session import build_engine, build_session_factory
 from app.feeds.router import router as feeds_router
 from app.jobs.registry import build_handlers
 from app.jobs.worker import Worker
+from app.rag.ollama import OllamaEmbeddingProvider
 from app.sources.router import router as sources_router
 from app.storage.blobs import LocalBlobStore
 
@@ -28,6 +29,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     engine = build_engine(settings)
     session_factory = build_session_factory(engine)
     blob_store = LocalBlobStore(settings.storage_dir)
+    # One provider per process, so embedding calls are serialized (RAG_DESIGN.md §3).
+    embedding_provider = OllamaEmbeddingProvider.from_settings(settings)
     worker = Worker(
         session_factory,
         build_handlers(settings, blob_store),
@@ -50,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.session_factory = session_factory
     app.state.blob_store = blob_store
     app.state.worker = worker
+    app.state.embedding_provider = embedding_provider
 
     register_error_handlers(app)
     install_request_guards(app, settings.allowed_hosts)
@@ -57,4 +61,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(cases_router, prefix=API_PREFIX)
     app.include_router(sources_router, prefix=API_PREFIX)
     app.include_router(feeds_router, prefix=API_PREFIX)
+    app.include_router(system.router, prefix=API_PREFIX)
     return app
