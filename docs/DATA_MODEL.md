@@ -148,7 +148,7 @@ Constraint: `UNIQUE (case_id, canonical_url)` where `canonical_url` is not null.
 | `char_start`, `char_end` | int | offsets into `document.extracted_text` |
 | `page_start`, `page_end` | int, null | PDFs |
 | `token_count` | int | counted with the embedding model's tokenizer when available |
-| `chunker` | text | strategy name + version, e.g. `recursive/1 size=… overlap=…` |
+| `chunker` | text | strategy name + version, e.g. `paragraph/1 target=1600 max=2400 overlap=300` (`RAG_DESIGN.md` §2) |
 | `created_at` | timestamptz | |
 
 Chunks are immutable. Changing the chunking strategy deletes and recreates a document's chunks and embeddings in one transaction.
@@ -163,7 +163,7 @@ Chunks are immutable. Changing the chunking strategy deletes and recreates a doc
 | `embedding` | vector(N) | N is set from the dimension verified in the Phase 3 spike, not assumed |
 | `created_at` | timestamptz | |
 
-Primary key: `(chunk_id, model)`. Embeddings live apart from chunks so the embedding model can change without touching the chunks. Index: HNSW with cosine distance, created per model. The distance metric is confirmed in `RAG_DESIGN.md`.
+Primary key: `(chunk_id, model)`. Embeddings live apart from chunks so the embedding model can change without touching the chunks. Distance: cosine (`RAG_DESIGN.md` §4). No approximate (HNSW) index in Phase 3: retrieval filters by case first and an exact scan is fast at MVP sizes; Phase 4 adds one, per model, if measured case sizes need it.
 
 ### 5.6 `inquiry` and `inquiry_context` (Phase 4)
 An inquiry is one chat question and its generated answer. It is analysis, never source material.

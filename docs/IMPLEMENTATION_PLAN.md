@@ -42,7 +42,7 @@ Exit criteria:
 - Tests cover core case operations.
 
 ## Phase 2 — Source and document ingestion
-Status: In progress
+Status: Implemented (2026-11-13)
 
 Design (Accepted 2026-11-11): `FETCH_POLICY.md`, ADR-0005, ADR-0006, `DATA_MODEL.md` §5.9.
 
@@ -71,7 +71,16 @@ Exit criteria:
 - Duplicate handling is defined and tested.
 
 ## Phase 3 — RAG indexing
-Status: Planned
+Status: In progress
+
+Design (Accepted 2026-11-17): `RAG_DESIGN.md` (spike results, chunking, embedding, storage, triggers).
+
+Scope decisions: chunks never cross a PDF page; indexing starts automatically after text extraction (Phase 2 documents are backfilled); a refetch with identical text is not indexed again; exact cosine search, no HNSW index until Phase 4 measures a need; Ollama must be on loopback unless remote use is explicitly allowed.
+
+| Milestone | Scope | Status |
+|---|---|---|
+| 3A | Migration (`vector` extension, `chunk`, `chunk_embedding`, `index_document` job kind), chunker, Ollama embedding adapter with response checks, settings, embedding status endpoint | In progress |
+| 3B | `index_document` job, automatic triggers and backfill, same-text rule, API and UI (badges, chunk viewer, retry, case summary), live check | Planned |
 
 Deliverables:
 - Text extraction.

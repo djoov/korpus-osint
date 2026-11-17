@@ -4,6 +4,9 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 3 design
+- `docs/RAG_DESIGN.md` accepted: BGE-M3 spike results (dimension 1024, unit vectors, silent truncation without `truncate: false`), page-bounded chunking with overlap, Ollama adapter checks, cosine distance with exact search, automatic indexing with backfill, error codes, and UI. `DATA_MODEL.md` §5.5 defers the HNSW index to Phase 4.
+
 ### Added — Phase 2, Milestone 2D (RSS/Atom feeds)
 - Table `feed`, column `source.feed_id`, job kind `poll_feed` (migration `0004`).
 - `POST /api/cases/{id}/feeds` (register; `202` + first poll, or `200` duplicate), `GET /api/cases/{id}/feeds`, `GET /api/feeds/{id}`, `POST /api/feeds/{id}/poll` (`409 poll_in_progress`). `GET /api/cases/{id}/sources` takes `feed_id`; sources carry `feed_id`.
