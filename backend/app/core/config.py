@@ -96,6 +96,41 @@ class Settings(BaseSettings):
     # A cited sentence must reach this similarity to a cited excerpt (§12).
     support_min_score: float = Field(default=0.6, ge=-1.0, le=1.0)
 
+    # Which model answers, in order of preference (ADR-0007). A cloud provider without an
+    # API key is skipped; a failing one is skipped for a while. The question and the
+    # excerpts given to the model are sent to the cloud provider that answers.
+    # `ollama` alone keeps everything on this machine.
+    llm_providers: str = "groq,gemini,ollama"
+    groq_api_key: SecretStr | None = None
+    groq_model: str = Field(default="openai/gpt-oss-120b", min_length=1, pattern=r"^[\w.:/-]+$")
+    # Prompt + answer budget. Groq's free tier allows about 8,000 tokens per minute.
+    groq_num_ctx: int = Field(default=8000, ge=2048, le=1_000_000)
+    groq_reasoning_effort: Literal["", "low", "medium", "high"] = "low"
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = Field(
+        default="gemini-flash-lite-latest", min_length=1, pattern=r"^[\w.:/-]+$"
+    )
+    gemini_num_ctx: int = Field(default=32_768, ge=2048, le=1_000_000)
+    gemini_reasoning_effort: Literal["", "none", "low", "medium", "high"] = ""
+    # Cloud models may reason before answering; their thinking counts toward this limit.
+    cloud_num_predict: int = Field(default=2048, ge=64, le=32_768)
+    cloud_timeout_s: float = Field(default=120.0, gt=0, le=1800)
+
+    @field_validator("llm_providers")
+    @classmethod
+    def _check_providers(cls, value: str) -> str:
+        names = [n.strip().lower() for n in value.split(",") if n.strip()]
+        unknown = sorted(set(names) - {"groq", "gemini", "ollama"})
+        if not names or unknown or len(set(names)) != len(names):
+            raise ValueError(
+                "llm_providers must list groq, gemini, and/or ollama, each at most once"
+            )
+        return ",".join(names)
+
+    @property
+    def llm_provider_order(self) -> list[str]:
+        return self.llm_providers.split(",")
+
     @field_validator("ollama_url")
     @classmethod
     def _plain_http_base_url(cls, value: str) -> str:

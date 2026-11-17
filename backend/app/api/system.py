@@ -1,4 +1,4 @@
-"""System status for the indexing pipeline (RAG_DESIGN.md §6).
+"""System status: indexing (RAG_DESIGN.md §6) and answering (ADR-0007).
 
 `GET /api/system/embedding` tells whether documents can be indexed: Ollama reachable,
 model installed (with its digest), and the dimension the same in the configuration, the
@@ -10,14 +10,15 @@ embedding and reported once one has been made.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.errors import ERROR_RESPONSES
 from app.db.session import get_session
 from app.rag.embeddings import ModelError
 from app.rag.models import embedding_column_dimension
-from app.rag.ollama import OllamaEmbeddingProvider, OllamaGenerationProvider
+from app.rag.ollama import OllamaEmbeddingProvider
+from app.rag.providers import GenerationProvider, ProviderChain, clouds_without_key
 
 router = APIRouter(prefix="/system", tags=["system"], responses=ERROR_RESPONSES)
 
@@ -101,21 +102,31 @@ def embedding_status(
     )
 
 
-class GenerationStatus(BaseModel):
-    ready: bool
+class ProviderStatus(BaseModel):
+    name: str
+    label: str
     model: str
-    installed_name: str | None
-    model_digest: str | None
-    context_length: int | None
-    num_ctx: int
+    local: bool
+    ready: bool
+    resting_s: float | None = Field(
+        description="Seconds until a provider that failed recently is used again."
+    )
+    rest_code: str | None
     problems: list[Problem]
 
 
-@router.get("/generation", response_model=GenerationStatus)
-def generation_status(request: Request) -> GenerationStatus:
-    """Whether questions can be answered: the answering model is installed and can
-    generate text. Does not load the model."""
-    provider: OllamaGenerationProvider = request.app.state.generation_provider
+class GenerationStatus(BaseModel):
+    ready: bool
+    next_provider: str | None = Field(description="The provider the next question goes to.")
+    next_model: str | None
+    providers: list[ProviderStatus] = Field(description="In the order they are tried.")
+    without_key: list[str] = Field(
+        description="Cloud providers listed in KORPUS_LLM_PROVIDERS but without an API key."
+    )
+    problems: list[Problem] = Field(description="When no provider is ready: why.")
+
+
+def _provider_status(chain: ProviderChain, provider: GenerationProvider) -> ProviderStatus:
     problems: list[Problem] = []
     info = None
     try:
@@ -129,7 +140,12 @@ def generation_status(request: Request) -> GenerationStatus:
                 message=f"Model {info.name!r} cannot generate text. Set KORPUS_LLM_MODEL.",
             )
         )
-    if info is not None and info.context_length and info.context_length < provider.num_ctx:
+    if (
+        provider.local
+        and info is not None
+        and info.context_length
+        and info.context_length < provider.num_ctx
+    ):
         problems.append(
             Problem(
                 code="context_too_small",
@@ -137,12 +153,40 @@ def generation_status(request: Request) -> GenerationStatus:
                 f"KORPUS_LLM_NUM_CTX is {provider.num_ctx}.",
             )
         )
-    return GenerationStatus(
-        ready=not problems,
+    rest = chain.rest(provider)
+    return ProviderStatus(
+        name=provider.name,
+        label=provider.label,
         model=provider.model,
-        installed_name=info.name if info else None,
-        model_digest=info.digest if info else None,
-        context_length=info.context_length if info else None,
-        num_ctx=provider.num_ctx,
+        local=provider.local,
+        ready=not problems and rest is None,
+        resting_s=round(rest.seconds_left, 1) if rest else None,
+        rest_code=rest.code if rest else None,
+        problems=problems,
+    )
+
+
+@router.get("/generation", response_model=GenerationStatus)
+def generation_status(request: Request) -> GenerationStatus:
+    """Whether questions can be answered, and by which provider (ADR-0007). Looks the
+    models up without loading or calling them."""
+    chain: ProviderChain = request.app.state.generation_chain
+    statuses = [_provider_status(chain, p) for p in chain.providers]
+    ready = [s for s in statuses if s.ready]
+    problems = [] if ready else [p for s in statuses for p in s.problems]
+    if not ready and not problems:
+        problems.append(
+            Problem(
+                code="providers_resting",
+                message="Every answering model failed recently and is resting; "
+                "questions are tried again shortly.",
+            )
+        )
+    return GenerationStatus(
+        ready=bool(ready),
+        next_provider=ready[0].name if ready else None,
+        next_model=ready[0].model if ready else None,
+        providers=statuses,
+        without_key=clouds_without_key(request.app.state.settings),
         problems=problems,
     )

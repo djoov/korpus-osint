@@ -88,10 +88,11 @@ class CitationCheck(BaseModel):
 
 
 class ProgressStep(BaseModel):
-    key: Literal["search", "read", "write", "check"] = Field(
+    key: Literal["search", "read", "think", "write", "check"] = Field(
         description="search: embedding the question and searching the case; read: the model "
-        "loads and reads the excerpts (until its first token); write: the model writes; "
-        "check: citations and statements are checked."
+        "loads and reads the excerpts (until its first token); think: a reasoning model "
+        "thinks before answering; write: the model writes; check: citations and "
+        "statements are checked. `read` repeats when a provider fails and the next takes over."
     )
     running: bool
     elapsed_ms: int
@@ -101,12 +102,38 @@ class ProgressStep(BaseModel):
     )
 
 
+class ModelInUse(BaseModel):
+    provider: str
+    label: str
+    model: str
+    local: bool
+
+
+class FailedProvider(BaseModel):
+    provider: str
+    label: str
+    code: str
+
+
 class AnswerProgressRead(BaseModel):
     steps: list[ProgressStep]
     draft: str | None = Field(
         description="The model's text so far, before any check. Not an answer; replaced by "
         "the checked answer when the job ends."
     )
+    reasoning: str | None = Field(
+        default=None, description="A reasoning model's thinking so far, when it returns it."
+    )
+    model: ModelInUse | None = Field(default=None, description="The model working on it now.")
+    failed: list[FailedProvider] = Field(
+        default_factory=list, description="Providers that failed on this question."
+    )
+
+
+class FailedAttemptRead(BaseModel):
+    provider: str
+    model: str
+    error: str
 
 
 class InquirySummary(BaseModel):
@@ -132,8 +159,17 @@ class InquiryRead(InquirySummary):
     )
     unsupported_citations: int
     mixed_digests: bool
+    llm_provider: str | None = Field(
+        description="`ollama` (local) or the cloud provider that answered, e.g. `groq`."
+    )
     llm_model: str | None
     llm_model_digest: str | None
+    llm_attempts: list[FailedAttemptRead] | None = Field(
+        description="Providers that failed before the one that answered."
+    )
+    reasoning: str | None = Field(
+        description="The model's thinking before the answer, when it returned it."
+    )
     embedding_model: str | None
     prompt_version: str | None
     retrieval_params: dict[str, Any] | None
@@ -175,6 +211,9 @@ def _progress(request: Request, inquiry: Inquiry) -> AnswerProgressRead | None:
             for s in snapshot.steps
         ],
         draft=snapshot.draft,
+        reasoning=snapshot.reasoning,
+        model=ModelInUse(**vars(snapshot.model)) if snapshot.model else None,
+        failed=[FailedProvider(**vars(f)) for f in snapshot.failed],
     )
 
 

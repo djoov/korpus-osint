@@ -4,6 +4,12 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — cloud answering (ADR-0007, trial phase)
+- Free cloud models answer questions when an API key is set: Groq (`openai/gpt-oss-120b`), then Gemini (`gemini-flash-lite-latest`), then local Gemma 3 4B. Korpus chooses automatically: a provider that fails or hits its free quota hands the question to the next and rests for a while (`KORPUS_LLM_PROVIDERS`, `KORPUS_GROQ_*`, `KORPUS_GEMINI_*`, `KORPUS_CLOUD_*`). Without keys nothing changes.
+- With a key set, the question and the excerpts given to the model are sent to that provider (`.env.example`, ADR-0007).
+- Migration `0009`: `inquiry.llm_provider` (earlier answers set to `ollama`), `llm_attempts`, `reasoning`. The API returns them; `progress` names the model at work, failed providers, and a reasoning model's thinking.
+- `GET /api/system/generation` lists the providers in order with readiness, rest time, and problems, the provider the next question goes to, and listed providers without a key.
+
 ### Added — answer progress in the Ask tab
 - While a question is answered, the Ask tab shows each step as it happens (searching the case, the model reading the passages, writing, checking citations and statements) with counts and times, and the model's draft as it is written, labelled "not checked yet". Finished answers have "How this answer was made". These are the pipeline's real steps; Gemma 3 4B does not reason separately (`RAG_DESIGN.md` §13.1).
 - `GET /api/inquiries/{id}` returns `progress` while the question is pending (kept in memory, not stored).

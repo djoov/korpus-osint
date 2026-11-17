@@ -141,8 +141,15 @@ class Inquiry(Base):
     citation_checks: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     unsupported_citations: Mapped[int] = mapped_column(Integer, default=0)
     mixed_digests: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Who answered (ADR-0007): `ollama` (local) or a cloud provider such as `groq`.
+    llm_provider: Mapped[str | None] = mapped_column(Text)
     llm_model: Mapped[str | None] = mapped_column(Text)
     llm_model_digest: Mapped[str | None] = mapped_column(Text)
+    # Providers that failed before the one that answered: provider, model, error code.
+    llm_attempts: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # A reasoning model's thinking before the answer, when the provider returns it.
+    # Model output like the answer: not source material, never shown as evidence.
+    reasoning: Mapped[str | None] = mapped_column(Text)
     embedding_model: Mapped[str | None] = mapped_column(Text)
     prompt_version: Mapped[str | None] = mapped_column(Text)
     retrieval_params: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

@@ -15,6 +15,7 @@ counts, and scores, never the question or the answer.
 import logging
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from sqlalchemy import delete
@@ -26,9 +27,10 @@ from app.rag.citations import check_citations
 from app.rag.embeddings import EmbeddingProvider, ModelError
 from app.rag.gate import ModelGate
 from app.rag.models import Inquiry, InquiryExcerpt, InquiryStatus, InsufficientReason
-from app.rag.ollama import OllamaGenerationProvider
+from app.rag.ollama import Generation
 from app.rag.progress import AnswerProgress
 from app.rag.prompt import PROMPT_VERSION, SYSTEM, build_user_message, select_for_prompt
+from app.rag.providers import GenerationProvider, ProviderChain
 from app.rag.retrieval import Excerpt, retrieve
 from app.rag.support import LEXICAL_MIN, claims, cosine, lexical_coverage, passage_sentences
 
@@ -42,7 +44,6 @@ class AnswerSettings:
     min_score: float = 0.45
     relative_window: float = 0.08
     support_min_score: float = 0.6
-    num_predict: int = 700
 
 
 def _job_error(error: ModelError) -> JobError:
@@ -53,7 +54,7 @@ class AnswerInquiryHandler:
     def __init__(
         self,
         embeddings: EmbeddingProvider,
-        generation: OllamaGenerationProvider,
+        generation: ProviderChain | GenerationProvider,
         gate: ModelGate,
         settings: AnswerSettings,
         *,
@@ -62,7 +63,9 @@ class AnswerInquiryHandler:
     ) -> None:
         self._embeddings = embeddings
         self._progress = progress or AnswerProgress()
-        self._generation = generation
+        self._chain = (
+            generation if isinstance(generation, ProviderChain) else ProviderChain([generation])
+        )
         self._gate = gate
         self._settings = settings
         self._clock = clock
@@ -134,59 +137,68 @@ class AnswerInquiryHandler:
             )
             return
 
-        try:
-            model = self._generation.describe()
-        except ModelError as error:
-            raise _job_error(error) from error
-        if model.capabilities is not None and "completion" not in model.capabilities:
-            raise JobError("model_not_generative", f"Model {model.name!r} cannot generate text.")
-
         # Only excerpts close to the best one go to the model: weaker ones on a different
         # subject led the 4B model to answer from them (live check, RAG_DESIGN.md §10).
         close = [e for e in excerpts if e.score >= top - settings.relative_window]
-        given = select_for_prompt(
-            close,
-            inquiry.question,
-            num_ctx=self._generation.num_ctx,
-            num_predict=settings.num_predict,
-        )
-        prompt_excerpts = excerpts[:given]
-        self._store_excerpts(session, inquiry, excerpts, given=given, cited=frozenset())
-        inquiry.llm_model = self._generation.model
-        inquiry.llm_model_digest = model.digest
         inquiry.prompt_version = PROMPT_VERSION
         self._set_status(inquiry, InquiryStatus.GENERATING)
         session.commit()
 
-        # Until the first token the model is loading and reading the excerpts.
-        progress.step(inquiry.id, "read", passages=given)
-
-        writing = False
-
-        def on_text(text: str, tokens: int) -> None:
-            nonlocal writing
-            if not writing:
-                writing = True
-                progress.step(inquiry.id, "write")
-            progress.count(inquiry.id, tokens=tokens)
-            progress.draft(inquiry.id, text)
-
-        with self._gate.generating():
+        # The first provider that answers wins; a failed one hands over to the next
+        # (providers.py). Each one gets as many excerpts as fit its context.
+        attempts: list[dict[str, str]] = []
+        last_error: ModelError | None = None
+        result: tuple[GenerationProvider, Generation, str | None, int] | None = None
+        for provider in self._chain.available():
+            given = select_for_prompt(
+                close,
+                inquiry.question,
+                num_ctx=provider.num_ctx,
+                num_predict=provider.num_predict,
+            )
+            self._store_excerpts(session, inquiry, excerpts, given=given, cited=frozenset())
             try:
-                generated = self._generation.generate(
-                    SYSTEM,
-                    build_user_message(inquiry.question, prompt_excerpts),
-                    num_predict=settings.num_predict,
-                    on_text=on_text,
-                )
+                generated, digest = self._generate(inquiry, provider, excerpts[:given])
             except ModelError as error:
-                raise _job_error(error) from error
+                self._chain.failed(provider, error)
+                attempts.append(
+                    {"provider": provider.name, "model": provider.model, "error": error.code}
+                )
+                progress.failed(inquiry.id, provider.name, provider.label, error.code)
+                logger.warning(
+                    "answering model failed",
+                    extra=log | {"provider": provider.name, "code": error.code},
+                )
+                last_error = error
+                continue
+            result = (provider, generated, digest, given)
+            break
+        inquiry.llm_attempts = attempts or None
+        if result is None:
+            if last_error is None:
+                raise JobError(
+                    "providers_resting",
+                    "Every answering model failed recently; the question is tried again later.",
+                    transient=True,
+                )
+            raise _job_error(last_error)
+        provider, generated, digest, given = result
+        prompt_excerpts = excerpts[:given]
         generated_at = self._clock()
+        inquiry.llm_provider = provider.name
+        inquiry.llm_model = provider.model
+        inquiry.llm_model_digest = digest
+        inquiry.reasoning = generated.reasoning or None
 
-        if generated.prompt_tokens >= self._generation.num_ctx - settings.num_predict:
+        # Ollama drops the start of an over-long prompt silently; a cloud API refuses it.
+        if (
+            provider.local
+            and generated.prompt_tokens is not None
+            and generated.prompt_tokens >= provider.num_ctx - provider.num_predict
+        ):
             raise JobError(
                 "context_overflow",
-                f"The prompt used {generated.prompt_tokens} of {self._generation.num_ctx} "
+                f"The prompt used {generated.prompt_tokens} of {provider.num_ctx} "
                 "context tokens; the model may not have seen all excerpts.",
             )
         progress.step(inquiry.id, "check")
@@ -253,7 +265,9 @@ class AnswerInquiryHandler:
                 "output_tokens": generated.output_tokens,
                 "retrieve_ms": round((retrieved_at - started) * 1000),
                 "generate_ms": round((generated_at - retrieved_at) * 1000),
-                "model": self._generation.model,
+                "provider": provider.name,
+                "model": provider.model,
+                "failed_providers": len(attempts),
             },
         )
 
@@ -273,6 +287,53 @@ class AnswerInquiryHandler:
             inquiry.updated_at = inquiry.finished_at
 
     # --- helpers ------------------------------------------------------------------
+
+    def _generate(
+        self, inquiry: Inquiry, provider: GenerationProvider, given: list[Excerpt]
+    ) -> tuple[Generation, str | None]:
+        """One provider's answer, streamed into the progress. Returns the model digest
+        when the provider reports one (local models)."""
+        progress = self._progress
+        digest = None
+        if provider.local:
+            model = provider.describe()
+            if model.capabilities is not None and "completion" not in model.capabilities:
+                raise ModelError(
+                    "model_not_generative", f"Model {model.name!r} cannot generate text."
+                )
+            digest = model.digest or None
+        progress.use(
+            inquiry.id, provider.name, provider.label, provider.model, local=provider.local
+        )
+        # Until the first token the model is loading (local) and reading the excerpts.
+        progress.step(inquiry.id, "read", passages=len(given))
+        stage = "read"
+
+        def on_reasoning(text: str) -> None:
+            nonlocal stage
+            if stage == "read":
+                stage = "think"
+                progress.step(inquiry.id, "think")
+            progress.reasoning(inquiry.id, text)
+
+        def on_text(text: str, tokens: int) -> None:
+            nonlocal stage
+            if stage != "write":
+                stage = "write"
+                progress.step(inquiry.id, "write")
+            progress.count(inquiry.id, tokens=tokens)
+            progress.draft(inquiry.id, text)
+
+        # Only a local model needs the GPU that indexing uses.
+        with self._gate.generating() if provider.local else nullcontext():
+            generated = provider.generate(
+                SYSTEM,
+                build_user_message(inquiry.question, given),
+                num_predict=provider.num_predict,
+                on_text=on_text,
+                on_reasoning=on_reasoning,
+            )
+        return generated, digest
 
     def _check_support(self, answer: str, given: list[Excerpt]) -> list[dict[str, object]]:
         """Check each cited sentence against the excerpts it cites (support.py): its best

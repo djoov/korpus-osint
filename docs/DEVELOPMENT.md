@@ -256,7 +256,18 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_OLLAMA_TIMEOUT_S` | `180` | Per embedding request; covers loading the model. |
 | `KORPUS_EMBEDDING_MODEL` | `bge-m3` | Ollama model name. |
 | `KORPUS_EMBEDDING_DIMENSION` | `1024` | Must equal the model's output and the database column; a mismatch stops indexing. |
-| `KORPUS_LLM_MODEL` | `gemma3:4b` | Ollama model that answers questions. |
+| `KORPUS_LLM_PROVIDERS` | `groq,gemini,ollama` | Order in which models are tried (ADR-0007). Cloud providers without a key are skipped; `ollama` alone keeps everything local. |
+| `KORPUS_GROQ_API_KEY` | — | Free key from console.groq.com. With it, questions and excerpts are sent to Groq. |
+| `KORPUS_GROQ_MODEL` | `openai/gpt-oss-120b` | Checked against Groq's model list on the status endpoint. |
+| `KORPUS_GROQ_NUM_CTX` | `8000` | Prompt + answer budget per request (free tier: about 8,000 tokens per minute). |
+| `KORPUS_GROQ_REASONING_EFFORT` | `low` | `low`, `medium`, `high`, or empty to not send it. |
+| `KORPUS_GEMINI_API_KEY` | — | Free key from aistudio.google.com. Free-tier prompts may be used by Google to improve its products. |
+| `KORPUS_GEMINI_MODEL` | `gemini-flash-lite-latest` | |
+| `KORPUS_GEMINI_NUM_CTX` | `32768` | |
+| `KORPUS_GEMINI_REASONING_EFFORT` | empty | Not sent unless set. |
+| `KORPUS_CLOUD_NUM_PREDICT` | `2048` | Cloud answer limit in tokens, including a reasoning model's thinking. |
+| `KORPUS_CLOUD_TIMEOUT_S` | `120` | Per cloud answer. |
+| `KORPUS_LLM_MODEL` | `gemma3:4b` | Ollama model that answers questions (last resort when cloud keys are set). |
 | `KORPUS_LLM_TIMEOUT_S` | `600` | Per answer; covers loading the model and a slow prompt. |
 | `KORPUS_LLM_NUM_CTX` | `8192` | Context window always sent to Ollama (its default is smaller and truncates silently). |
 | `KORPUS_LLM_NUM_PREDICT` | `700` | Maximum answer length in tokens. |

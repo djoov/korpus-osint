@@ -13,8 +13,8 @@ from app.rag.answering import AnswerInquiryHandler, AnswerSettings
 from app.rag.embeddings import EmbeddingProvider
 from app.rag.gate import ModelGate
 from app.rag.indexing import IndexDocumentHandler, IndexProgress
-from app.rag.ollama import OllamaGenerationProvider
 from app.rag.progress import AnswerProgress
+from app.rag.providers import ProviderChain
 from app.storage.blobs import BlobStore
 
 
@@ -38,7 +38,7 @@ def build_handlers(
     blobs: BlobStore,
     embeddings: EmbeddingProvider,
     progress: IndexProgress,
-    generation: OllamaGenerationProvider,
+    generation: ProviderChain,
     gate: ModelGate,
     answer_progress: AnswerProgress | None = None,
 ) -> Mapping[str, JobHandler]:
@@ -60,7 +60,6 @@ def build_handlers(
                 min_score=settings.retrieval_min_score,
                 relative_window=settings.retrieval_relative_window,
                 support_min_score=settings.support_min_score,
-                num_predict=settings.llm_num_predict,
             ),
             progress=answer_progress,
         ),

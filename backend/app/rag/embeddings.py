@@ -13,11 +13,20 @@ class ModelError(Exception):
     `dimension_mismatch`, `embedding_invalid`.
     """
 
-    def __init__(self, code: str, detail: str, *, transient: bool = False) -> None:
+    def __init__(
+        self,
+        code: str,
+        detail: str,
+        *,
+        transient: bool = False,
+        retry_after_s: float | None = None,
+    ) -> None:
         super().__init__(f"{code}: {detail}")
         self.code = code
         self.detail = detail
         self.transient = transient
+        # A cloud provider's rate limit: when it may be asked again (`Retry-After`).
+        self.retry_after_s = retry_after_s
 
 
 @dataclass(frozen=True)

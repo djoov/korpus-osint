@@ -253,12 +253,19 @@ class OllamaEmbeddingProvider(OllamaClient):
 @dataclass(frozen=True)
 class Generation:
     text: str
-    prompt_tokens: int  # as the model counted them; compared against num_ctx by the caller
+    # As the model counted them; compared against num_ctx by the caller. None when a
+    # cloud provider does not report it (it refuses an over-long prompt instead).
+    prompt_tokens: int | None
     output_tokens: int
     truncated: bool  # stopped at num_predict, not at the end of the answer
+    reasoning: str = ""  # a reasoning model's thinking, when the provider returns it
 
 
 class OllamaGenerationProvider(OllamaClient):
+    name = "ollama"
+    label = "Ollama"
+    local = True  # runs on this machine's GPU: indexing pauses while it generates
+
     def __init__(
         self,
         base_url: str,
@@ -267,6 +274,7 @@ class OllamaGenerationProvider(OllamaClient):
         allow_remote: bool,
         is_local: bool,
         num_ctx: int = 8192,
+        num_predict: int = 700,
         timeout_s: float = 600.0,
         transport: httpx2.BaseTransport | None = None,
     ) -> None:
@@ -279,6 +287,7 @@ class OllamaGenerationProvider(OllamaClient):
             transport=transport,
         )
         self.num_ctx = num_ctx
+        self.num_predict = num_predict
         self._not_supported = ("model_not_generative", f"Model {model!r} cannot generate text.")
         self._invalid = "generation_invalid"
 
@@ -292,6 +301,7 @@ class OllamaGenerationProvider(OllamaClient):
             allow_remote=settings.ollama_allow_remote,
             is_local=settings.ollama_is_local,
             num_ctx=settings.llm_num_ctx,
+            num_predict=settings.llm_num_predict,
             timeout_s=settings.llm_timeout_s,
             transport=transport,
         )
@@ -304,6 +314,7 @@ class OllamaGenerationProvider(OllamaClient):
         num_predict: int,
         temperature: float = 0.1,
         on_text: Callable[[str, int], None] | None = None,
+        on_reasoning: Callable[[str], None] | None = None,  # Gemma 3 does not reason
     ) -> Generation:
         """The model's answer. It is streamed: `on_text` receives the text so far and the
         number of parts received (about one per token) as they arrive."""

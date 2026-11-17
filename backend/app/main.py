@@ -21,6 +21,7 @@ from app.rag.indexing import IndexProgress
 from app.rag.inquiries import router as inquiries_router
 from app.rag.ollama import OllamaEmbeddingProvider, OllamaGenerationProvider
 from app.rag.progress import AnswerProgress
+from app.rag.providers import build_chain
 from app.rag.router import router as index_router
 from app.sources.router import router as sources_router
 from app.storage.blobs import LocalBlobStore
@@ -38,6 +39,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     embedding_provider = OllamaEmbeddingProvider.from_settings(settings)
     index_progress = IndexProgress()
     generation_provider = OllamaGenerationProvider.from_settings(settings)
+    # Cloud providers with an API key first, then the local model (ADR-0007).
+    generation_chain = build_chain(settings, generation_provider)
     model_gate = ModelGate()
     answer_progress = AnswerProgress()
     worker = Worker(
@@ -47,7 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             blob_store,
             embedding_provider,
             index_progress,
-            generation_provider,
+            generation_chain,
             model_gate,
             answer_progress,
         ),
@@ -73,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.embedding_provider = embedding_provider
     app.state.index_progress = index_progress
     app.state.generation_provider = generation_provider
+    app.state.generation_chain = generation_chain
     app.state.model_gate = model_gate
     app.state.answer_progress = answer_progress
 

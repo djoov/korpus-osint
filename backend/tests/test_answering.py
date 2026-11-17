@@ -24,6 +24,7 @@ from app.rag.indexing import IndexDocumentHandler, IndexProgress, enqueue_indexi
 from app.rag.models import EMBEDDING_DIMENSION, Inquiry, InquiryExcerpt
 from app.rag.ollama import Generation
 from app.rag.progress import AnswerProgress
+from app.rag.providers import ProviderChain
 from app.rag.retrieval import retrieve
 from app.sources.models import Document, Source
 from tests.conftest import run_migrations
@@ -61,6 +62,11 @@ class KeywordEmbedder:
 
 
 class FakeGeneration:
+    name = "ollama"
+    label = "Ollama"
+    local = True
+    num_predict = 700
+
     def __init__(
         self,
         reply: str
@@ -89,7 +95,9 @@ class FakeGeneration:
         user: str,
         *,
         num_predict: int,
+        temperature: float = 0.1,
         on_text: Callable[[str, int], None] | None = None,
+        on_reasoning: Callable[[str], None] | None = None,
     ) -> Generation:
         self.prompts.append(user)
         if self._gate is not None:
@@ -492,22 +500,44 @@ def test_citations_survive_reindexing(
 
 
 def test_generation_status(db_client: TestClient) -> None:
-    db_client.app.state.generation_provider = FakeGeneration()  # type: ignore[attr-defined]
+    state = db_client.app.state  # type: ignore[attr-defined]
+    state.generation_chain = ProviderChain([FakeGeneration()])
     body = db_client.get("/api/system/generation").json()
-    assert (body["ready"], body["installed_name"], body["num_ctx"], body["problems"]) == (
+    assert (body["ready"], body["next_provider"], body["next_model"], body["problems"]) == (
         True,
+        "ollama",
         "gemma3:4b",
-        8192,
         [],
     )
+    assert body["without_key"] == ["groq", "gemini"]  # listed by default, no key in tests
+    [local] = body["providers"]
+    assert (local["local"], local["ready"], local["resting_s"]) == (True, True, None)
 
     class Missing(FakeGeneration):
         def describe(self) -> ModelInfo:
             raise ModelError("model_missing", "Run: ollama pull gemma3:4b")
 
-    db_client.app.state.generation_provider = Missing()  # type: ignore[attr-defined]
+    state.generation_chain = ProviderChain([Missing()])
     body = db_client.get("/api/system/generation").json()
     assert body["ready"] is False and body["problems"][0]["code"] == "model_missing"
+
+
+def test_generation_status_names_the_next_provider_and_resting_ones(
+    db_client: TestClient,
+) -> None:
+    now = [0.0]
+    cloud = FakeCloud("groq")
+    chain = ProviderChain([cloud, FakeGeneration()], clock=lambda: now[0])
+    chain.failed(cloud, ModelError("rate_limited", "quota", transient=True, retry_after_s=42))
+    db_client.app.state.generation_chain = chain  # type: ignore[attr-defined]
+
+    body = db_client.get("/api/system/generation").json()
+    assert (body["ready"], body["next_provider"]) == (True, "ollama")
+    groq = body["providers"][0]
+    assert (groq["ready"], groq["resting_s"], groq["rest_code"]) == (False, 42.0, "rate_limited")
+
+    now[0] = 50.0
+    assert db_client.get("/api/system/generation").json()["next_provider"] == "groq"
 
 
 # --- indexing waits while an answer is generated ------------------------------------------
@@ -762,3 +792,207 @@ def test_api_shows_progress_only_while_the_question_is_pending(
     inquiry.status = "answered"
     db_session.commit()
     assert db_client.get(f"/api/inquiries/{created['id']}").json()["progress"] is None
+
+
+# --- cloud providers and the chain (ADR-0007) ---------------------------------------------
+
+
+class FakeCloud(FakeGeneration):
+    local = False
+    num_predict = 2048
+
+    def __init__(self, name: str, *args: object, thinking: str = "", **kw: object) -> None:
+        super().__init__(*args, **kw)  # type: ignore[arg-type]
+        self.name = name  # type: ignore[misc]
+        self.label = name.title()  # type: ignore[misc]
+        self.model = f"{name}-model"
+        self.num_ctx = 32_768
+        self._thinking = thinking
+        self.described = 0
+
+    def describe(self) -> ModelInfo:
+        self.described += 1
+        return ModelInfo(self.model, "", None, None, False, ("completion",))
+
+    def generate(self, system: str, user: str, **kw: object) -> Generation:  # type: ignore[override]
+        on_reasoning = kw.get("on_reasoning")
+        if self._thinking and callable(on_reasoning):
+            on_reasoning(self._thinking)
+        result = super().generate(system, user, **kw)  # type: ignore[arg-type]
+        return Generation(result.text, None, 12, False, reasoning=self._thinking)
+
+
+def run_with_chain(
+    factory: sessionmaker[Session], chain: ProviderChain, gate: ModelGate, progress=None
+) -> None:
+    worker = Worker(
+        factory,
+        {
+            "index_document": IndexDocumentHandler(KeywordEmbedder(), IndexProgress()),
+            "answer_inquiry": AnswerInquiryHandler(
+                KeywordEmbedder(), chain, gate, AnswerSettings(), progress=progress
+            ),
+        },
+        threads=0,
+    )
+    while worker.run_once():
+        pass
+
+
+def test_the_first_cloud_provider_answers_without_pausing_indexing(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir?")
+    gate = ModelGate()
+    groq = FakeCloud("groq", gate=gate, thinking="Excerpt S1 mentions the audit.")
+    local = FakeGeneration(gate=gate)
+    progress = AnswerProgress()
+
+    run_with_chain(session_factory, ProviderChain([groq, local]), gate, progress)
+
+    inquiry = fresh(db_session, inquiry)
+    assert inquiry.status == "answered"
+    assert (inquiry.llm_provider, inquiry.llm_model, inquiry.llm_model_digest) == (
+        "groq",
+        "groq-model",
+        None,
+    )
+    assert inquiry.llm_attempts is None and inquiry.prompt_tokens is None
+    assert inquiry.reasoning == "Excerpt S1 mentions the audit."
+    assert groq.gate_busy == [False] and local.prompts == []  # the GPU stays free
+    assert groq.described == 0  # not looked up before answering: no extra request
+    snapshot = progress.get(inquiry.id)
+    assert snapshot is not None and snapshot.model is not None
+    assert (snapshot.model.provider, snapshot.model.local) == ("groq", False)
+    assert [s.key for s in snapshot.steps] == ["search", "read", "think", "write", "check"]
+
+
+def test_a_failing_provider_hands_over_and_rests(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+    first = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir?")
+    now = [0.0]
+    groq = FakeCloud(
+        "groq", error=ModelError("rate_limited", "quota", transient=True, retry_after_s=30)
+    )
+    gemini = FakeCloud("gemini", error=ModelError("cloud_auth", "bad key"))
+    local = FakeGeneration()
+    chain = ProviderChain([groq, gemini, local], clock=lambda: now[0])
+    progress = AnswerProgress()
+
+    run_with_chain(session_factory, chain, ModelGate(), progress)
+
+    answered = fresh(db_session, first)
+    assert (answered.status, answered.llm_provider) == ("answered", "ollama")
+    assert answered.llm_attempts == [
+        {"provider": "groq", "model": "groq-model", "error": "rate_limited"},
+        {"provider": "gemini", "model": "gemini-model", "error": "cloud_auth"},
+    ]
+    snapshot = progress.get(first.id)
+    assert snapshot is not None
+    assert [(f.provider, f.code) for f in snapshot.failed] == [
+        ("groq", "rate_limited"),
+        ("gemini", "cloud_auth"),
+    ]
+    assert [s.key for s in snapshot.steps].count("read") == 3
+
+    # The next question skips both while they rest; Groq is back after its Retry-After.
+    second = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir lagi?")
+    run_with_chain(session_factory, chain, ModelGate())
+    assert len(groq.prompts) == 1 and len(gemini.prompts) == 1
+    assert fresh(db_session, second).llm_attempts is None
+    now[0] = 31.0
+    assert [p.name for p in chain.available()] == ["groq", "ollama"]
+
+
+def test_when_every_provider_fails_the_job_is_retried(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir?")
+    groq = FakeCloud("groq", error=ModelError("cloud_unavailable", "down", transient=True))
+    local = FakeGeneration(error=ModelError("ollama_unavailable", "down", transient=True))
+
+    worker = Worker(
+        session_factory,
+        {
+            "answer_inquiry": AnswerInquiryHandler(
+                KeywordEmbedder(), ProviderChain([groq, local]), ModelGate(), AnswerSettings()
+            )
+        },
+        threads=0,
+    )
+    worker.run_once()
+
+    inquiry = fresh(db_session, inquiry)
+    assert (inquiry.status, inquiry.error_code) == ("queued", "ollama_unavailable")
+
+
+def test_a_chain_of_resting_clouds_only_retries_later() -> None:
+    cloud = FakeCloud("groq")
+    chain = ProviderChain([cloud], clock=lambda: 0.0)
+    chain.failed(cloud, ModelError("cloud_unavailable", "down", transient=True))
+    assert chain.available() == []
+    chain.failed(FakeGeneration(), ModelError("ollama_unavailable", "down", transient=True))
+    assert chain.rest(cloud) is not None and chain.rest(cloud).code == "cloud_unavailable"  # type: ignore[union-attr]
+
+
+def test_question_specific_failures_do_not_rest() -> None:
+    cloud = FakeCloud("groq")
+    chain = ProviderChain([cloud], clock=lambda: 0.0)
+    chain.failed(cloud, ModelError("input_too_long", "413"))
+    chain.failed(cloud, ModelError("generation_invalid", "empty"))
+    assert chain.available() == [cloud]
+
+
+def test_api_reports_the_provider_attempts_and_reasoning(
+    db_client: TestClient, db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+    created = db_client.post(
+        f"/api/cases/{flood.case_id}/inquiries", json={"question": "Berapa selisih anggaran?"}
+    ).json()
+    groq = FakeCloud("groq", error=ModelError("rate_limited", "quota", transient=True))
+    gemini = FakeCloud("gemini", thinking="S1 says so.")
+    run_with_chain(session_factory, ProviderChain([groq, gemini]), ModelGate())
+
+    body = db_client.get(f"/api/inquiries/{created['id']}").json()
+    assert (body["llm_provider"], body["llm_model"], body["reasoning"]) == (
+        "gemini",
+        "gemini-model",
+        "S1 says so.",
+    )
+    assert body["llm_attempts"] == [
+        {"provider": "groq", "model": "groq-model", "error": "rate_limited"}
+    ]
+
+
+def test_0009_records_old_answers_as_local(
+    clean_db: Engine, session_factory: sessionmaker[Session]
+) -> None:
+    run_migrations(clean_db, "0008", downgrade=True)
+    try:
+        with Session(clean_db) as session:
+            case = make_case(session)
+            session.commit()
+            session.execute(
+                text(
+                    "INSERT INTO inquiry (id, case_id, question, status, answer_truncated,"
+                    " dropped_citations, unsupported_citations, mixed_digests, llm_model,"
+                    " created_at, updated_at) VALUES (:id, :case, 'Apa?', 'answered', false,"
+                    " 0, 0, false, 'gemma3:4b', now(), now())"
+                ),
+                {"id": uuid.uuid4(), "case": case.id},
+            )
+            session.commit()
+        run_migrations(clean_db)
+        with Session(clean_db) as session:
+            assert session.scalar(text("SELECT llm_provider FROM inquiry")) == "ollama"
+    finally:
+        run_migrations(clean_db)
