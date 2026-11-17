@@ -1,7 +1,9 @@
 """Checking the citations in a generated answer (RAG_DESIGN.md §12).
 
 The model is asked to cite as `[S<n>]`. Accepted forms: `[S1]`, `[S1, S3]`, `[S1,3]`,
-`[S1][S3]` (the last is two brackets). A number that was given to the model is a valid
+`[S1][S3]` (the last is two brackets). gpt-oss (Groq, ADR-0007) writes lenticular or
+full-width brackets, sometimes with a `†` location suffix: `【S2】`, `［S2］`, `【S2†L3】`;
+they are accepted and rewritten as `[S2]`. A number that was given to the model is a valid
 citation. Any other number is removed from the text and counted: the model referred to
 an excerpt it was never shown, which would read as a fabricated source.
 """
@@ -12,7 +14,9 @@ from dataclasses import dataclass
 from app.rag.prompt import INSUFFICIENT
 
 # A bracket whose content starts with S<n> and continues with comma-separated numbers.
-_BRACKET = re.compile(r"\s?\[\s*(S\s*\d+(?:\s*[,;]\s*S?\s*\d+)*)\s*\]", re.IGNORECASE)
+_BRACKET = re.compile(
+    r"\s?[\[【［]\s*(S\s*\d+(?:\s*[,;]\s*S?\s*\d+)*)\s*(?:†[^\]】］]*)?[\]】］]", re.IGNORECASE
+)
 _NUMBER = re.compile(r"\d+")
 
 

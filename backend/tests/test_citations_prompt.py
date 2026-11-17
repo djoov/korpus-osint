@@ -32,6 +32,10 @@ from app.rag.retrieval import Excerpt
         ("A [S1, S9].", "A [S1].", {1}, 1),
         ("A [S0] B.", "A B.", set(), 1),
         ("Lihat [1] dan [catatan].", "Lihat [1] dan [catatan].", set(), 0),  # not citations
+        # gpt-oss (Groq) brackets, rewritten to the usual form
+        ("Binance kehilangan aset【S2】.", "Binance kehilangan aset[S2].", {2}, 0),
+        ("A ［S1, S3］ B 【S2†L4-L9】.", "A [S1, S3] B [S2].", {1, 2, 3}, 0),
+        ("A【S9】.", "A.", set(), 1),
         ("", "", set(), 0),
     ],
 )

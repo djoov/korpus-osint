@@ -80,6 +80,9 @@ def db_settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
             "db_name": base.test_db_name,
             "worker_threads": 0,
             "storage_dir": tmp_path_factory.mktemp("storage"),
+            # Never call a real cloud model from tests (ADR-0007), whatever .env holds.
+            "groq_api_key": None,
+            "gemini_api_key": None,
         }
     )
 
