@@ -1,12 +1,16 @@
-"""Chunks of a document's text and their embeddings (DATA_MODEL.md §5.4-5.5, RAG_DESIGN.md §4)."""
+"""Chunks and embeddings (DATA_MODEL.md §5.4-5.5) and inquiries (§5.6); RAG_DESIGN.md."""
 
 import uuid
 from datetime import datetime
+from enum import StrEnum
+from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -15,6 +19,7 @@ from sqlalchemy import (
     Uuid,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.db.base import Base, utcnow
@@ -89,4 +94,106 @@ def embedding_column_dimension(session: Session) -> int | None:
             " WHERE a.attrelid = to_regclass('chunk_embedding')"
             " AND a.attname = 'embedding' AND NOT a.attisdropped"
         )
+    )
+
+
+# --- Investigation chat (DATA_MODEL.md §5.6, RAG_DESIGN.md §10-13) ---------------------
+
+
+class InquiryStatus(StrEnum):
+    QUEUED = "queued"
+    RETRIEVING = "retrieving"
+    GENERATING = "generating"
+    ANSWERED = "answered"
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+    FAILED = "failed"
+
+
+class InsufficientReason(StrEnum):
+    NO_INDEXED_SOURCES = "no_indexed_sources"
+    BELOW_SCORE_FLOOR = "below_score_floor"
+    MODEL_DECLINED = "model_declined"
+    NO_VALID_CITATION = "no_valid_citation"
+
+
+def _in(column: str, values: type[StrEnum]) -> str:
+    return f"{column} IN ({', '.join(repr(v.value) for v in values)})"
+
+
+class Inquiry(Base):
+    """One question and its generated answer. Analysis, never source material."""
+
+    __tablename__ = "inquiry"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("investigation_case.id"))
+    question: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default=InquiryStatus.QUEUED.value)
+    insufficient_reason: Mapped[str | None] = mapped_column(Text)
+    answer: Mapped[str | None] = mapped_column(Text)
+    # The model's text when it cited nothing valid: kept for transparency, not shown as an answer.
+    uncited_output: Mapped[str | None] = mapped_column(Text)
+    answer_truncated: Mapped[bool] = mapped_column(Boolean, default=False)
+    dropped_citations: Mapped[int] = mapped_column(Integer, default=0)
+    mixed_digests: Mapped[bool] = mapped_column(Boolean, default=False)
+    llm_model: Mapped[str | None] = mapped_column(Text)
+    llm_model_digest: Mapped[str | None] = mapped_column(Text)
+    embedding_model: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    retrieval_params: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    error_code: Mapped[str | None] = mapped_column(Text)
+    error_detail: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint(_in("status", InquiryStatus), name="status_valid"),
+        CheckConstraint(
+            "insufficient_reason IS NULL OR " + _in("insufficient_reason", InsufficientReason),
+            name="insufficient_reason_valid",
+        ),
+        CheckConstraint("char_length(question) BETWEEN 1 AND 1000", name="question_length"),
+        CheckConstraint("dropped_citations >= 0", name="dropped_citations_non_negative"),
+        Index(None, "case_id", "created_at"),
+    )
+
+
+class InquiryExcerpt(Base):
+    """An excerpt retrieved for an inquiry: given to the model or not, cited or not.
+
+    The passage is copied (document, character range, page, text) so the citation stays
+    traceable when the chunk is later replaced by re-indexing (`chunk_id` becomes NULL);
+    the range points into the document's immutable extracted text.
+    """
+
+    __tablename__ = "inquiry_context"
+
+    inquiry_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("inquiry.id", ondelete="CASCADE"), primary_key=True
+    )
+    rank: Mapped[int] = mapped_column(Integer, primary_key=True)  # 1-based, [S<rank>]
+    chunk_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("chunk.id", ondelete="SET NULL"))
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("document.id"))
+    source_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("source.id"))
+    score: Mapped[float] = mapped_column(Float)
+    in_prompt: Mapped[bool] = mapped_column(Boolean)
+    cited: Mapped[bool] = mapped_column(Boolean, default=False)
+    char_start: Mapped[int] = mapped_column(Integer)
+    char_end: Mapped[int] = mapped_column(Integer)
+    page: Mapped[int | None] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+
+    __table_args__ = (
+        CheckConstraint("rank >= 1", name="rank_positive"),
+        CheckConstraint("NOT cited OR in_prompt", name="cited_only_if_given"),
+        CheckConstraint(
+            "char_start >= 0 AND char_end > char_start"
+            " AND char_length(text) = char_end - char_start",
+            name="offsets_match_text",
+        ),
+        Index(None, "chunk_id"),
     )

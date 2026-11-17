@@ -4,6 +4,14 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 4, Milestone 4A (retrieval and answering backend)
+- Migration `0007`: tables `inquiry` and `inquiry_context` (with a copy of each passage, so citations survive re-indexing), job kind `answer_inquiry`.
+- Case-scoped retrieval: exact cosine search over the latest indexed capture of each source, top 8, at most 4 per source, score floor 0.45.
+- Gemma 3 4B adapter (`/api/chat`, `num_ctx` always set, temperature 0.1) sharing the Ollama client and its loopback rule with the embedding adapter; `GET /api/system/generation`.
+- Answer job: context budget, prompt `answer/1` with excerpts as untrusted data, citation checking (invented references removed and counted), outcomes `answered` / `insufficient_evidence` / `failed`, and indexing paused while an answer is generated.
+- API: `POST /api/cases/{id}/inquiries`, `GET /api/inquiries/{id}`, `GET /api/cases/{id}/inquiries`.
+- Settings `KORPUS_LLM_*`, `KORPUS_RETRIEVAL_*`.
+
 ### Added — Phase 3, Milestone 3B (indexing)
 - `index_document` job: chunks the extracted text, embeds each chunk with BGE-M3, splits chunks over 512 tokens until they fit, and writes chunks and embeddings in the job's own transaction (all or nothing). Same-text rule for refetches; lease extension; progress while it runs.
 - Indexing is queued automatically after text extraction; migration `0006` queues documents extracted earlier.

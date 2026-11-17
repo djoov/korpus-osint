@@ -55,6 +55,7 @@ class ClaimedJob:
     attempts: int
     max_attempts: int
     feed_id: uuid.UUID | None = None
+    inquiry_id: uuid.UUID | None = None
 
 
 def enqueue(
@@ -65,6 +66,7 @@ def enqueue(
     source_id: uuid.UUID | None = None,
     document_id: uuid.UUID | None = None,
     feed_id: uuid.UUID | None = None,
+    inquiry_id: uuid.UUID | None = None,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
 ) -> IngestionJob:
     """Add a job to the session. The caller commits, together with the records it targets.
@@ -75,6 +77,7 @@ def enqueue(
         source_id=source_id,
         document_id=document_id,
         feed_id=feed_id,
+        inquiry_id=inquiry_id,
         max_attempts=max_attempts,
     )
     session.add(job)
@@ -131,6 +134,7 @@ def claim(session: Session, lease: timedelta = LEASE) -> ClaimedJob | None:
             IngestionJob.attempts,
             IngestionJob.max_attempts,
             IngestionJob.feed_id,
+            IngestionJob.inquiry_id,
         )
     ).first()
     session.commit()

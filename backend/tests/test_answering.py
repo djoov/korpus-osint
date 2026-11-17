@@ -1,0 +1,544 @@
+"""Retrieval, the answer job, and the inquiry API (RAG_DESIGN.md §10-13), against the
+test database with fake models."""
+
+import math
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, select, text
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.jobs import queue
+from app.jobs.models import IngestionJob, JobKind
+from app.jobs.worker import Worker
+from app.rag import indexing
+from app.rag.answering import AnswerInquiryHandler, AnswerSettings
+from app.rag.embeddings import Embedding, ModelError, ModelInfo
+from app.rag.gate import ModelGate
+from app.rag.indexing import IndexDocumentHandler, IndexProgress, enqueue_indexing
+from app.rag.models import EMBEDDING_DIMENSION, Inquiry, InquiryExcerpt
+from app.rag.ollama import Generation
+from app.rag.retrieval import retrieve
+from app.sources.models import Document, Source
+from tests.conftest import run_migrations
+from tests.factories import make_case, make_source
+from tests.test_indexing import parsed_document
+
+VOCAB = ["banjir", "anggaran", "audit", "selisih", "kecamatan", "http", "cache", "resep", "nasi"]
+FLOOD = (
+    "Audit anggaran banjir 2025 menemukan selisih Rp 3 miliar di tiga kecamatan. "
+    "Laporan audit menyebut selisih anggaran banjir terjadi pada pengadaan pompa."
+)
+HTTP = "HTTP caching lets a cache reuse a stored response. HTTP cache rules are in RFC 9111."
+
+
+class KeywordEmbedder:
+    """Vectors from keyword counts plus a small constant: related texts score high,
+    unrelated ones low, like a real model but predictable."""
+
+    def __init__(self, model: str = "bge-m3", digest: str = "d" * 64) -> None:
+        self.model = model
+        self.dimension = EMBEDDING_DIMENSION
+        self._digest = digest
+
+    def describe(self) -> ModelInfo:
+        return ModelInfo(f"{self.model}:latest", self._digest, self.dimension, 8192, True)
+
+    def embed(self, text: str) -> Embedding:
+        lowered = text.lower()
+        vector = [0.0] * self.dimension
+        for i, word in enumerate(VOCAB):
+            vector[i] = float(lowered.count(word))
+        vector[-1] = 0.3
+        norm = math.sqrt(sum(v * v for v in vector))
+        return Embedding([v / norm for v in vector], max(1, len(text) // 4))
+
+
+class FakeGeneration:
+    def __init__(
+        self,
+        reply: str | Callable[[str], str] = "Selisihnya Rp 3 miliar [S1].",
+        *,
+        prompt_tokens: int = 1000,
+        error: ModelError | None = None,
+        gate: ModelGate | None = None,
+    ) -> None:
+        self.model = "gemma3:4b"
+        self.num_ctx = 8192
+        self._reply = reply
+        self._prompt_tokens = prompt_tokens
+        self._error = error
+        self._gate = gate
+        self.prompts: list[str] = []
+        self.gate_busy: list[bool] = []
+
+    def describe(self) -> ModelInfo:
+        return ModelInfo("gemma3:4b", "g" * 64, None, 131072, False, ("completion", "vision"))
+
+    def generate(self, system: str, user: str, *, num_predict: int) -> Generation:
+        self.prompts.append(user)
+        if self._gate is not None:
+            self.gate_busy.append(self._gate.busy)
+        if self._error is not None:
+            raise self._error
+        text = self._reply(user) if callable(self._reply) else self._reply
+        return Generation(text, self._prompt_tokens, 20, False)
+
+
+def run_all(factory: sessionmaker[Session], generation: FakeGeneration, gate: ModelGate) -> int:
+    embedder = KeywordEmbedder()
+    worker = Worker(
+        factory,
+        {
+            "index_document": IndexDocumentHandler(embedder, IndexProgress()),
+            "answer_inquiry": AnswerInquiryHandler(
+                embedder,
+                generation,
+                gate,
+                AnswerSettings(),  # type: ignore[arg-type]
+            ),
+        },
+        threads=0,
+    )
+    n = 0
+    while worker.run_once():
+        n += 1
+    return n
+
+
+def indexed_document(session: Session, body: str, *, case=None, source=None) -> Document:
+    if source is None:
+        case = case or make_case(session)
+        source = make_source(session, case.id, status="captured", title=f"Sumber {body[:10]}")
+    document = parsed_document(session, body, source=source)
+    enqueue_indexing(session, document)
+    session.commit()
+    return document
+
+
+def ask(session: Session, case_id: uuid.UUID, question: str) -> Inquiry:
+    inquiry = Inquiry(case_id=case_id, question=question)
+    session.add(inquiry)
+    session.flush()
+    queue.enqueue(session, JobKind.ANSWER_INQUIRY, case_id=case_id, inquiry_id=inquiry.id)
+    session.commit()
+    return inquiry
+
+
+def fresh(session: Session, inquiry: Inquiry) -> Inquiry:
+    session.expire_all()
+    found = session.get(Inquiry, inquiry.id)
+    assert found is not None
+    return found
+
+
+def excerpts_of(session: Session, inquiry: Inquiry) -> list[InquiryExcerpt]:
+    return list(
+        session.scalars(
+            select(InquiryExcerpt)
+            .where(InquiryExcerpt.inquiry_id == inquiry.id)
+            .order_by(InquiryExcerpt.rank)
+        )
+    )
+
+
+# --- the answer job ---------------------------------------------------------------------
+
+
+def test_a_question_is_answered_with_checked_citations(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    http_source = make_source(db_session, flood.case_id, status="captured", title="HTTP")
+    indexed_document(db_session, HTTP, source=http_source)
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir menurut audit?")
+    gate = ModelGate()
+    generation = FakeGeneration(
+        "Audit menemukan selisih Rp 3 miliar [S1]. Sumber lain [S9].", gate=gate
+    )
+
+    run_all(session_factory, generation, gate)
+
+    inquiry = fresh(db_session, inquiry)
+    assert inquiry.status == "answered"
+    assert inquiry.answer == "Audit menemukan selisih Rp 3 miliar [S1]. Sumber lain."
+    assert inquiry.dropped_citations == 1
+    assert (inquiry.llm_model, inquiry.llm_model_digest) == ("gemma3:4b", "g" * 64)
+    assert (inquiry.embedding_model, inquiry.prompt_version) == ("bge-m3", "answer/1")
+    assert inquiry.retrieval_params == {"top_k": 8, "per_source": 4, "min_score": 0.45}
+    assert inquiry.prompt_tokens == 1000 and inquiry.duration_ms is not None
+    assert inquiry.finished_at is not None and inquiry.insufficient_reason is None
+    [first, *_] = excerpts_of(db_session, inquiry)
+    assert (first.rank, first.cited, first.in_prompt) == (1, True, True)
+    assert first.document_id == flood.id
+    assert first.text == FLOOD[first.char_start : first.char_end]
+    assert first.score > 0.8
+    assert "[S1] (source: Sumber Audit angg)" in generation.prompts[0]
+    assert generation.gate_busy == [True] and not gate.busy  # indexing waited
+
+
+def test_other_cases_are_never_searched(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    other = indexed_document(db_session, FLOOD)
+    mine = indexed_document(db_session, HTTP)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    found = retrieve(
+        db_session,
+        mine.case_id,
+        KeywordEmbedder().embed("selisih anggaran banjir").vector,
+        model="bge-m3",
+        top_k=8,
+        per_source=4,
+    )
+
+    assert {e.document_id for e in found.excerpts} == {mine.id}
+    assert other.id not in {e.document_id for e in found.excerpts}
+
+
+def test_below_the_score_floor_the_model_is_not_called(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    inquiry = ask(db_session, flood.case_id, "Resep nasi goreng yang enak?")
+    generation = FakeGeneration()
+
+    run_all(session_factory, generation, ModelGate())
+
+    inquiry = fresh(db_session, inquiry)
+    assert (inquiry.status, inquiry.insufficient_reason) == (
+        "insufficient_evidence",
+        "below_score_floor",
+    )
+    assert generation.prompts == []
+    excerpts = excerpts_of(db_session, inquiry)
+    assert excerpts and all(not e.in_prompt and not e.cited for e in excerpts)  # still shown
+
+
+def test_a_case_without_indexed_sources(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    case = make_case(db_session)
+    inquiry = ask(db_session, case.id, "Berapa selisih anggaran banjir?")
+
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    assert fresh(db_session, inquiry).insufficient_reason == "no_indexed_sources"
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason", "uncited"),
+    [
+        ("INSUFFICIENT_EVIDENCE", "model_declined", None),
+        ("Wali kota bertanggung jawab.", "no_valid_citation", "Wali kota bertanggung jawab."),
+        ("Putusan pengadilan [S7].", "no_valid_citation", "Putusan pengadilan."),
+    ],
+)
+def test_answers_without_valid_citations_are_not_shown_as_answers(
+    db_session: Session,
+    session_factory: sessionmaker[Session],
+    reply: str,
+    reason: str,
+    uncited: str | None,
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    inquiry = ask(
+        db_session, flood.case_id, "Siapa yang bertanggung jawab atas selisih anggaran banjir?"
+    )
+
+    run_all(session_factory, FakeGeneration(reply), ModelGate())
+
+    inquiry = fresh(db_session, inquiry)
+    assert (inquiry.status, inquiry.insufficient_reason) == ("insufficient_evidence", reason)
+    assert inquiry.answer is None
+    assert inquiry.uncited_output == uncited
+    assert not any(e.cited for e in excerpts_of(db_session, inquiry))
+
+
+def test_an_over_full_prompt_fails_instead_of_answering_from_part_of_it(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir?")
+
+    run_all(session_factory, FakeGeneration(prompt_tokens=7600), ModelGate())
+
+    inquiry = fresh(db_session, inquiry)
+    assert (inquiry.status, inquiry.error_code) == ("failed", "context_overflow")
+    assert inquiry.answer is None
+
+
+def test_a_transient_failure_is_retried(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    run_all(session_factory, FakeGeneration(), ModelGate())  # index first
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir?")
+    down = ModelError("ollama_unavailable", "Ollama is not reachable.", transient=True)
+
+    run_all(session_factory, FakeGeneration(error=down), ModelGate())
+
+    inquiry = fresh(db_session, inquiry)
+    assert (inquiry.status, inquiry.error_code) == ("queued", "ollama_unavailable")
+    db_session.execute(text("UPDATE ingestion_job SET next_attempt_at = now()"))
+    db_session.commit()
+
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    inquiry = fresh(db_session, inquiry)
+    assert (inquiry.status, inquiry.error_code) == ("answered", None)
+    assert len(excerpts_of(db_session, inquiry)) >= 1  # the retry replaced the first attempt's
+
+
+# --- retrieval rules ---------------------------------------------------------------------
+
+
+def test_at_most_n_excerpts_per_source_and_best_first(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    long_flood = "\n\n".join([FLOOD * 8] * 6)  # one source, many matching chunks
+    first = indexed_document(db_session, long_flood)
+    case = first.case_id
+    second_source = make_source(db_session, case, status="captured")
+    second = indexed_document(db_session, FLOOD, source=second_source)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    found = retrieve(
+        db_session,
+        case,
+        KeywordEmbedder().embed("selisih anggaran banjir").vector,
+        model="bge-m3",
+        top_k=8,
+        per_source=2,
+    )
+
+    by_doc = [e.document_id for e in found.excerpts]
+    assert by_doc.count(first.id) == 2 and second.id in by_doc
+    scores = [e.score for e in found.excerpts]
+    assert scores == sorted(scores, reverse=True)
+    assert found.indexed_sources == 2 and found.digests == {"d" * 64}
+
+
+def test_only_the_latest_indexed_capture_of_a_source_is_searched(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    older = indexed_document(db_session, FLOOD)
+    source = older.source_id
+    run_all(session_factory, FakeGeneration(), ModelGate())
+    newer = indexed_document(
+        db_session, FLOOD + " Revisi: selisih dikoreksi.", source=db_session.get(Source, source)
+    )
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    found = retrieve(
+        db_session,
+        older.case_id,
+        KeywordEmbedder().embed("selisih anggaran banjir").vector,
+        model="bge-m3",
+        top_k=8,
+        per_source=4,
+    )
+
+    assert {e.document_id for e in found.excerpts} == {newer.id}
+
+
+def test_embeddings_of_other_models_are_ignored_and_mixed_digests_reported(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+    db_session.execute(text("UPDATE chunk_embedding SET model = 'other-model'"))
+    db_session.commit()
+    vector = KeywordEmbedder().embed("selisih anggaran banjir").vector
+
+    assert (
+        retrieve(db_session, flood.case_id, vector, model="bge-m3", top_k=8, per_source=4).excerpts
+        == []
+    )
+
+    db_session.execute(text("UPDATE chunk_embedding SET model = 'bge-m3'"))
+    db_session.execute(
+        text(
+            "UPDATE chunk_embedding SET model_digest = 'e' || substr(model_digest, 2)"
+            " WHERE chunk_id IN (SELECT id FROM chunk WHERE document_id = :d)"
+        ),
+        {"d": flood.id},
+    )
+    db_session.commit()
+    other = make_source(db_session, flood.case_id, status="captured")
+    indexed_document(db_session, HTTP + " banjir", source=other)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    found = retrieve(db_session, flood.case_id, vector, model="bge-m3", top_k=8, per_source=4)
+    assert len(found.digests) == 2
+
+
+# --- API --------------------------------------------------------------------------------
+
+
+def test_api_asks_lists_and_reads_answers(
+    db_client: TestClient, db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    response = db_client.post(
+        f"/api/cases/{flood.case_id}/inquiries",
+        json={"question": "  Berapa selisih anggaran banjir?  "},
+    )
+    assert response.status_code == 202
+    created = response.json()
+    assert (created["status"], created["question"], created["excerpts"]) == (
+        "queued",
+        "Berapa selisih anggaran banjir?",
+        [],
+    )
+    job = db_session.scalars(
+        select(IngestionJob).where(IngestionJob.kind == "answer_inquiry")
+    ).one()
+    assert str(job.inquiry_id) == created["id"]
+
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    detail = db_client.get(f"/api/inquiries/{created['id']}").json()
+    assert detail["status"] == "answered"
+    assert detail["answer"] == "Selisihnya Rp 3 miliar [S1]."
+    first = detail["excerpts"][0]
+    assert (first["label"], first["cited"], first["in_prompt"]) == ("S1", True, True)
+    assert first["source_title"] == "Sumber Audit angg"
+    assert first["source_id"] == str(flood.source_id)
+    assert first["text"] == FLOOD[first["char_start"] : first["char_end"]]
+
+    db_client.post(f"/api/cases/{flood.case_id}/inquiries", json={"question": "Kedua?"})
+    listed = db_client.get(f"/api/cases/{flood.case_id}/inquiries").json()
+    assert listed["total"] == 2
+    assert [i["question"] for i in listed["items"]] == ["Kedua?", "Berapa selisih anggaran banjir?"]
+
+
+@pytest.mark.parametrize("question", ["", "   ", "x" * 1001])
+def test_api_refuses_empty_or_long_questions(
+    db_client: TestClient, db_session: Session, question: str
+) -> None:
+    case = make_case(db_session)
+    response = db_client.post(f"/api/cases/{case.id}/inquiries", json={"question": question})
+    assert response.status_code == 422
+
+
+def test_api_refuses_questions_in_archived_or_unknown_cases(
+    db_client: TestClient, db_session: Session
+) -> None:
+    case = make_case(db_session, status="archived", archived_at=datetime.now(UTC))
+    response = db_client.post(f"/api/cases/{case.id}/inquiries", json={"question": "Apa?"})
+    assert (response.status_code, response.json()["error"]["code"]) == (409, "case_archived")
+    assert db_client.get(f"/api/cases/{case.id}/inquiries").status_code == 200  # history stays
+    unknown = uuid.uuid4()
+    assert (
+        db_client.post(f"/api/cases/{unknown}/inquiries", json={"question": "Apa?"}).status_code
+        == 404
+    )
+    assert db_client.get(f"/api/inquiries/{unknown}").status_code == 404
+
+
+def test_citations_survive_reindexing(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir?")
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    enqueue_indexing(db_session, db_session.get(Document, flood.id))
+    db_session.commit()
+    run_all(session_factory, FakeGeneration(), ModelGate())
+
+    [first, *_] = excerpts_of(db_session, fresh(db_session, inquiry))
+    assert first.chunk_id is None  # the chunk was replaced
+    assert first.cited and first.text == FLOOD[first.char_start : first.char_end]
+
+
+def test_generation_status(db_client: TestClient) -> None:
+    db_client.app.state.generation_provider = FakeGeneration()  # type: ignore[attr-defined]
+    body = db_client.get("/api/system/generation").json()
+    assert (body["ready"], body["installed_name"], body["num_ctx"], body["problems"]) == (
+        True,
+        "gemma3:4b",
+        8192,
+        [],
+    )
+
+    class Missing(FakeGeneration):
+        def describe(self) -> ModelInfo:
+            raise ModelError("model_missing", "Run: ollama pull gemma3:4b")
+
+    db_client.app.state.generation_provider = Missing()  # type: ignore[attr-defined]
+    body = db_client.get("/api/system/generation").json()
+    assert body["ready"] is False and body["problems"][0]["code"] == "model_missing"
+
+
+# --- indexing waits while an answer is generated ------------------------------------------
+
+
+def test_indexing_pauses_while_an_answer_is_generated(
+    db_session: Session,
+    session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(indexing, "GATE_WAIT_S", 0.05)
+    extended: list[int] = []
+    real = queue.extend_lease
+    monkeypatch.setattr(queue, "extend_lease", lambda s, j, *a: extended.append(1) or real(s, j))
+    document = indexed_document(db_session, FLOOD)
+    gate = ModelGate()
+    handler = IndexDocumentHandler(KeywordEmbedder(), IndexProgress(), gate=gate)
+    worker = Worker(session_factory, {"index_document": handler}, threads=0)
+
+    with gate.generating():
+        thread = threading.Thread(target=worker.run_once)
+        thread.start()
+        time.sleep(0.3)
+        assert thread.is_alive()  # waiting for the answer to finish
+        assert extended  # and keeping its lease meanwhile
+    thread.join(10)
+
+    db_session.expire_all()
+    assert db_session.get(Document, document.id).index_status == "indexed"
+
+
+# --- migration 0007 ------------------------------------------------------------------------
+
+
+def test_0007_downgrade_removes_questions_and_their_jobs(
+    clean_db: Engine, session_factory: sessionmaker[Session]
+) -> None:
+    with Session(clean_db) as session:
+        case = make_case(session)
+        ask(session, case.id, "Apa?")
+    run_migrations(clean_db, "0006", downgrade=True)
+    try:
+        with Session(clean_db) as session:
+            tables = session.scalars(
+                text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+            ).all()
+            assert "inquiry" not in tables and "inquiry_context" not in tables
+            assert session.scalar(text("SELECT count(*) FROM ingestion_job")) == 0
+    finally:
+        run_migrations(clean_db)
+
+
+def test_unit_check_of_the_fake_embedder() -> None:
+    e = KeywordEmbedder()
+    related = sum(
+        a * b
+        for a, b in zip(
+            e.embed(FLOOD).vector, e.embed("selisih anggaran banjir").vector, strict=True
+        )
+    )
+    unrelated = sum(
+        a * b for a, b in zip(e.embed(FLOOD).vector, e.embed("resep nasi").vector, strict=True)
+    )
+    assert related > 0.8 > 0.45 > unrelated

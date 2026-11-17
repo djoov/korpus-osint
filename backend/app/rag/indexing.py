@@ -30,7 +30,8 @@ from app.jobs import queue
 from app.jobs.models import IngestionJob, JobKind, JobStatus
 from app.jobs.queue import ClaimedJob, JobError
 from app.rag.chunker import CHUNKER_NAME, TextChunk, chunk_text, split_in_two
-from app.rag.embeddings import Embedding, EmbeddingError, EmbeddingProvider
+from app.rag.embeddings import Embedding, EmbeddingProvider, ModelError
+from app.rag.gate import ModelGate
 from app.rag.models import Chunk, ChunkEmbedding, embedding_column_dimension
 from app.sources.models import Document, IndexStatus, ParseStatus
 
@@ -38,6 +39,8 @@ logger = logging.getLogger("korpus.index")
 
 MAX_TOKENS = 512
 LEASE_EVERY_S = 60.0
+# While an answer is generated, indexing waits in steps of this length, keeping its lease.
+GATE_WAIT_S = 30.0
 SAME_TEXT = "same_text"
 ACTIVE = (JobStatus.QUEUED.value, JobStatus.RUNNING.value)
 
@@ -108,11 +111,13 @@ class IndexDocumentHandler:
         *,
         max_tokens: int = MAX_TOKENS,
         clock: Callable[[], float] = time.monotonic,
+        gate: ModelGate | None = None,
     ) -> None:
         self._provider = provider
         self._progress = progress
         self._max_tokens = max_tokens
         self._clock = clock
+        self._gate = gate
 
     def run(self, session: Session, job: ClaimedJob) -> None:
         document = session.scalars(
@@ -152,7 +157,7 @@ class IndexDocumentHandler:
             )
         try:
             model = self._provider.describe()
-        except EmbeddingError as error:
+        except ModelError as error:
             raise JobError(error.code, error.detail, transient=error.transient) from error
         if model.supports_embedding is False:
             raise JobError("model_not_embedding", f"Model {model.name!r} cannot embed text.")
@@ -222,10 +227,14 @@ class IndexDocumentHandler:
         self._progress.set(document_id, 0, total)
         while pending:
             piece = pending.popleft()
+            if self._gate is not None:
+                # An answer is being generated: let it have the GPU (RAG_DESIGN.md §11).
+                while not self._gate.wait_until_idle(GATE_WAIT_S):
+                    lease_at = self._keep_lease(session, job, lease_at, force=True)
             embedding: Embedding | None
             try:
                 embedding = self._provider.embed(piece.text)
-            except EmbeddingError as error:
+            except ModelError as error:
                 if error.code != "input_too_long":
                     raise JobError(error.code, error.detail, transient=error.transient) from error
                 embedding = None
@@ -242,11 +251,18 @@ class IndexDocumentHandler:
                 continue
             results.append((piece, embedding))
             self._progress.set(document_id, len(results), total)
-            if self._clock() - lease_at >= LEASE_EVERY_S:
-                if not queue.extend_lease(session, job):
-                    raise JobError("lease_lost", "Another worker took over this job.")
-                lease_at = self._clock()
+            lease_at = self._keep_lease(session, job, lease_at)
         return results
+
+    def _keep_lease(
+        self, session: Session, job: ClaimedJob, lease_at: float, *, force: bool = False
+    ) -> float:
+        """Extend the job's lease when a minute has passed (or when forced)."""
+        if not force and self._clock() - lease_at < LEASE_EVERY_S:
+            return lease_at
+        if not queue.extend_lease(session, job):
+            raise JobError("lease_lost", "Another worker took over this job.")
+        return self._clock()
 
     def on_failure(
         self, session: Session, job: ClaimedJob, error: JobError, will_retry: bool

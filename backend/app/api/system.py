@@ -15,9 +15,9 @@ from sqlalchemy.orm import Session
 
 from app.api.errors import ERROR_RESPONSES
 from app.db.session import get_session
-from app.rag.embeddings import EmbeddingError
+from app.rag.embeddings import ModelError
 from app.rag.models import embedding_column_dimension
-from app.rag.ollama import OllamaEmbeddingProvider
+from app.rag.ollama import OllamaEmbeddingProvider, OllamaGenerationProvider
 
 router = APIRouter(prefix="/system", tags=["system"], responses=ERROR_RESPONSES)
 
@@ -68,7 +68,7 @@ def embedding_status(
     info = None
     try:
         info = provider.describe()
-    except EmbeddingError as error:
+    except ModelError as error:
         problems.append(Problem(code=error.code, message=error.detail))
     if info is not None:
         if info.supports_embedding is False:
@@ -97,5 +97,52 @@ def embedding_status(
         model_dimension=info.dimension if info else None,
         column_dimension=column,
         last_verified_dimension=provider.last_verified_dimension,
+        problems=problems,
+    )
+
+
+class GenerationStatus(BaseModel):
+    ready: bool
+    model: str
+    installed_name: str | None
+    model_digest: str | None
+    context_length: int | None
+    num_ctx: int
+    problems: list[Problem]
+
+
+@router.get("/generation", response_model=GenerationStatus)
+def generation_status(request: Request) -> GenerationStatus:
+    """Whether questions can be answered: the answering model is installed and can
+    generate text. Does not load the model."""
+    provider: OllamaGenerationProvider = request.app.state.generation_provider
+    problems: list[Problem] = []
+    info = None
+    try:
+        info = provider.describe()
+    except ModelError as error:
+        problems.append(Problem(code=error.code, message=error.detail))
+    if info is not None and info.capabilities is not None and "completion" not in info.capabilities:
+        problems.append(
+            Problem(
+                code="model_not_generative",
+                message=f"Model {info.name!r} cannot generate text. Set KORPUS_LLM_MODEL.",
+            )
+        )
+    if info is not None and info.context_length and info.context_length < provider.num_ctx:
+        problems.append(
+            Problem(
+                code="context_too_small",
+                message=f"Model {info.name!r} supports {info.context_length} context tokens; "
+                f"KORPUS_LLM_NUM_CTX is {provider.num_ctx}.",
+            )
+        )
+    return GenerationStatus(
+        ready=not problems,
+        model=provider.model,
+        installed_name=info.name if info else None,
+        model_digest=info.digest if info else None,
+        context_length=info.context_length if info else None,
+        num_ctx=provider.num_ctx,
         problems=problems,
     )

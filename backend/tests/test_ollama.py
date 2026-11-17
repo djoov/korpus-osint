@@ -10,7 +10,7 @@ import httpx2
 import pytest
 
 from app.core.config import Settings
-from app.rag.embeddings import EmbeddingError
+from app.rag.embeddings import ModelError
 from app.rag.ollama import MAX_RESPONSE_BYTES, OllamaEmbeddingProvider, installed_name
 
 URL = "http://127.0.0.1:11434"
@@ -76,8 +76,8 @@ def provider(
     return OllamaEmbeddingProvider.from_settings(settings, httpx2.MockTransport(ollama))
 
 
-def error_of(call: Callable[[], object]) -> EmbeddingError:
-    with pytest.raises(EmbeddingError) as info:
+def error_of(call: Callable[[], object]) -> ModelError:
+    with pytest.raises(ModelError) as info:
         call()
     return info.value
 

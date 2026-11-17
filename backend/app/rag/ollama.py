@@ -1,30 +1,37 @@
-"""Ollama embedding provider (RAG_DESIGN.md §3).
+"""Ollama providers: embeddings (RAG_DESIGN.md §3) and answer generation (§11).
 
-- `POST /api/embed` with `truncate: false` and one input per request: Ollama otherwise
-  silently truncates long input, and one request per chunk gives its exact token count.
-- Every response is checked: one vector, the configured dimension, finite numbers, a
-  positive token count.
-- Embedding calls are serialized across threads: Ollama would not answer a second
-  concurrent request sooner, and both would compete for the same GPU/CPU.
+Shared by both (`OllamaClient`):
 - Ollama is a local service configured by the operator, so it does not go through the
   public-web fetcher. Instead, a non-loopback URL is refused before any connection
   unless `KORPUS_OLLAMA_ALLOW_REMOTE` is set: case text would leave the machine.
-- No proxy (`trust_env=False`), no redirects, bounded response size. Input text is never
-  logged.
+- No proxy (`trust_env=False`), no redirects, bounded response size. Input text and
+  model output are never logged.
+- Calls of one provider are serialized across threads: Ollama would not answer a second
+  concurrent request sooner, and both would compete for the same GPU/CPU.
+
+Embeddings: `POST /api/embed` with `truncate: false` and one input per request (Ollama
+otherwise silently truncates long input; one request per chunk gives its exact token
+count). Every response is checked: one vector, the configured dimension, finite numbers,
+a positive token count.
+
+Generation: `POST /api/chat` without streaming, with `num_ctx` always set (Ollama's
+default context is far below the model's and drops the start of a longer prompt
+silently). The caller checks the reported prompt size against it.
 """
 
 import json
 import logging
 import re
 import threading
+from dataclasses import dataclass
 from typing import Any
 
 import httpx2
 
 from app.core.config import Settings
-from app.rag.embeddings import Embedding, EmbeddingError, ModelInfo, check_vector
+from app.rag.embeddings import Embedding, ModelError, ModelInfo, check_vector
 
-logger = logging.getLogger("korpus.embedding")
+logger = logging.getLogger("korpus.ollama")
 
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 # Ollama's answer for an unknown model: `model 'x' not found`.
@@ -39,7 +46,129 @@ def installed_name(model: str) -> str:
     return model if ":" in model.rsplit("/", 1)[-1] else f"{model}:latest"
 
 
-class OllamaEmbeddingProvider:
+class OllamaClient:
+    """HTTP access to one Ollama model, with the safety rules above."""
+
+    _not_supported = ("ollama_rejected", "The model cannot do this.")
+    _invalid = "ollama_rejected"  # code for an unusable response
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        *,
+        allow_remote: bool,
+        is_local: bool,
+        timeout_s: float,
+        transport: httpx2.BaseTransport | None = None,  # tests inject httpx2.MockTransport
+    ) -> None:
+        self._base_url = base_url
+        self._model = model
+        self._allowed = is_local or allow_remote
+        self._timeout_s = timeout_s
+        self._transport = transport
+        self._lock = threading.Lock()
+        if not is_local and allow_remote:
+            logger.warning("a non-loopback Ollama is used; case text leaves this machine")
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    @property
+    def base_url(self) -> str:
+        return self._base_url
+
+    def describe(self) -> ModelInfo:
+        """The installed model, from `/api/tags` and `/api/show`, without loading it."""
+        wanted = installed_name(self._model)
+        tags = self._request("GET", "/api/tags", None, LOOKUP_TIMEOUT_S)
+        models = tags.get("models") if isinstance(tags, dict) else None
+        if not isinstance(models, list):
+            raise ModelError("ollama_rejected", "Ollama's model list has an unknown format.")
+        entry = next((m for m in models if isinstance(m, dict) and m.get("name") == wanted), None)
+        if entry is None:
+            raise self._model_missing()
+        digest = entry.get("digest")
+        if not isinstance(digest, str) or not digest:
+            raise ModelError("ollama_rejected", "Ollama did not report the model digest.")
+
+        show = self._request("POST", "/api/show", {"model": wanted}, LOOKUP_TIMEOUT_S)
+        info = show.get("model_info") if isinstance(show, dict) else None
+        info = info if isinstance(info, dict) else {}
+        architecture = info.get("general.architecture")
+        capabilities = show.get("capabilities") if isinstance(show, dict) else None
+        listed = tuple(str(c) for c in capabilities) if isinstance(capabilities, list) else None
+        return ModelInfo(
+            name=wanted,
+            digest=digest,
+            dimension=_positive_int(info.get(f"{architecture}.embedding_length")),
+            context_length=_positive_int(info.get(f"{architecture}.context_length")),
+            supports_embedding=("embedding" in listed) if listed is not None else None,
+            capabilities=listed,
+        )
+
+    def _call(self, path: str, payload: Any, timeout_s: float) -> dict[str, Any]:
+        """One serialized model call; the response must be a JSON object."""
+        with self._lock:
+            body = self._request("POST", path, payload, timeout_s)
+        if not isinstance(body, dict):
+            raise ModelError(self._invalid, "The response is not a JSON object.")
+        return body
+
+    def _model_missing(self) -> ModelError:
+        return ModelError(
+            "model_missing",
+            f"Model {self._model!r} is not installed. Run: ollama pull {self._model}",
+        )
+
+    def _request(self, method: str, path: str, payload: Any, timeout_s: float) -> Any:
+        if not self._allowed:
+            raise ModelError(
+                "ollama_not_local",
+                "KORPUS_OLLAMA_URL is not a loopback address. Case text would leave this "
+                "machine; set KORPUS_OLLAMA_ALLOW_REMOTE=true only if that is intended.",
+            )
+        try:
+            with (
+                httpx2.Client(
+                    base_url=self._base_url,
+                    transport=self._transport,
+                    trust_env=False,
+                    follow_redirects=False,
+                    timeout=httpx2.Timeout(timeout_s, connect=min(_CONNECT_TIMEOUT_S, timeout_s)),
+                ) as client,
+                client.stream(method, path, json=payload) as response,
+            ):
+                raw = _read_limited(response, self._invalid)
+                status = response.status_code
+        except httpx2.TimeoutException as exc:
+            detail = f"Ollama did not answer within {timeout_s:g} s."
+            raise ModelError("ollama_unavailable", detail, transient=True) from exc
+        except httpx2.HTTPError as exc:
+            detail = f"Ollama is not reachable at {self._base_url} ({type(exc).__name__})."
+            raise ModelError("ollama_unavailable", detail, transient=True) from exc
+
+        if status == 200:
+            try:
+                return json.loads(raw)
+            except ValueError as exc:
+                raise ModelError(self._invalid, "Ollama's response is not JSON.") from exc
+        message = _error_message(raw)
+        if status == 404 and _MODEL_NOT_FOUND.match(message):
+            raise self._model_missing()
+        if status == 400 and "context length" in message:
+            raise ModelError("input_too_long", message)
+        if status == 501:
+            raise ModelError(*self._not_supported)
+        if status >= 500:
+            raise ModelError(
+                "ollama_unavailable", f"Ollama answered {status}: {message}", transient=True
+            )
+        raise ModelError("ollama_rejected", f"Ollama answered {status}: {message}")
+
+
+class OllamaEmbeddingProvider(OllamaClient):
     def __init__(
         self,
         base_url: str,
@@ -49,18 +178,20 @@ class OllamaEmbeddingProvider:
         allow_remote: bool,
         is_local: bool,
         timeout_s: float = 180.0,
-        transport: httpx2.BaseTransport | None = None,  # tests inject httpx2.MockTransport
+        transport: httpx2.BaseTransport | None = None,
     ) -> None:
-        self._base_url = base_url
-        self._model = model
+        super().__init__(
+            base_url,
+            model,
+            allow_remote=allow_remote,
+            is_local=is_local,
+            timeout_s=timeout_s,
+            transport=transport,
+        )
         self._dimension = dimension
-        self._allowed = is_local or allow_remote
-        self._timeout_s = timeout_s
-        self._transport = transport
-        self._lock = threading.Lock()
+        self._not_supported = ("model_not_embedding", f"Model {model!r} cannot produce embeddings.")
+        self._invalid = "embedding_invalid"
         self.last_verified_dimension: int | None = None
-        if not is_local and allow_remote:
-            logger.warning("embeddings use a non-loopback Ollama; case text leaves this machine")
 
     @classmethod
     def from_settings(
@@ -77,129 +208,114 @@ class OllamaEmbeddingProvider:
         )
 
     @property
-    def model(self) -> str:
-        return self._model
-
-    @property
     def dimension(self) -> int:
         return self._dimension
-
-    @property
-    def base_url(self) -> str:
-        return self._base_url
-
-    # --- model lookup -------------------------------------------------------------
-
-    def describe(self) -> ModelInfo:
-        wanted = installed_name(self._model)
-        tags = self._request("GET", "/api/tags", None, LOOKUP_TIMEOUT_S)
-        models = tags.get("models") if isinstance(tags, dict) else None
-        if not isinstance(models, list):
-            raise EmbeddingError("ollama_rejected", "Ollama's model list has an unknown format.")
-        entry = next((m for m in models if isinstance(m, dict) and m.get("name") == wanted), None)
-        if entry is None:
-            raise self._model_missing()
-        digest = entry.get("digest")
-        if not isinstance(digest, str) or not digest:
-            raise EmbeddingError("ollama_rejected", "Ollama did not report the model digest.")
-
-        show = self._request("POST", "/api/show", {"model": wanted}, LOOKUP_TIMEOUT_S)
-        info = show.get("model_info") if isinstance(show, dict) else None
-        info = info if isinstance(info, dict) else {}
-        architecture = info.get("general.architecture")
-        capabilities = show.get("capabilities") if isinstance(show, dict) else None
-        return ModelInfo(
-            name=wanted,
-            digest=digest,
-            dimension=_positive_int(info.get(f"{architecture}.embedding_length")),
-            context_length=_positive_int(info.get(f"{architecture}.context_length")),
-            supports_embedding=(
-                "embedding" in capabilities if isinstance(capabilities, list) else None
-            ),
-        )
-
-    # --- embedding ----------------------------------------------------------------
 
     def embed(self, text: str) -> Embedding:
         if not text.strip():
             raise ValueError("Refusing to embed empty text.")
-        payload = {"model": self._model, "input": text, "truncate": False}
-        with self._lock:
-            body = self._request("POST", "/api/embed", payload, self._timeout_s)
-        if not isinstance(body, dict):
-            raise EmbeddingError("embedding_invalid", "The response is not a JSON object.")
+        body = self._call(
+            "/api/embed", {"model": self._model, "input": text, "truncate": False}, self._timeout_s
+        )
         vectors = body.get("embeddings")
         if not isinstance(vectors, list) or len(vectors) != 1:
-            raise EmbeddingError("embedding_invalid", "Expected exactly one embedding.")
+            raise ModelError("embedding_invalid", "Expected exactly one embedding.")
         vector = check_vector(vectors[0], self._dimension)
         token_count = _positive_int(body.get("prompt_eval_count"))
         if token_count is None:
-            raise EmbeddingError("embedding_invalid", "The response has no token count.")
+            raise ModelError("embedding_invalid", "The response has no token count.")
         self.last_verified_dimension = len(vector)
         return Embedding(vector=vector, token_count=token_count)
 
-    # --- HTTP ---------------------------------------------------------------------
 
-    def _model_missing(self) -> EmbeddingError:
-        return EmbeddingError(
-            "model_missing",
-            f"Model {self._model!r} is not installed. Run: ollama pull {self._model}",
+@dataclass(frozen=True)
+class Generation:
+    text: str
+    prompt_tokens: int  # as the model counted them; compared against num_ctx by the caller
+    output_tokens: int
+    truncated: bool  # stopped at num_predict, not at the end of the answer
+
+
+class OllamaGenerationProvider(OllamaClient):
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        *,
+        allow_remote: bool,
+        is_local: bool,
+        num_ctx: int = 8192,
+        timeout_s: float = 600.0,
+        transport: httpx2.BaseTransport | None = None,
+    ) -> None:
+        super().__init__(
+            base_url,
+            model,
+            allow_remote=allow_remote,
+            is_local=is_local,
+            timeout_s=timeout_s,
+            transport=transport,
+        )
+        self.num_ctx = num_ctx
+        self._not_supported = ("model_not_generative", f"Model {model!r} cannot generate text.")
+        self._invalid = "generation_invalid"
+
+    @classmethod
+    def from_settings(
+        cls, settings: Settings, transport: httpx2.BaseTransport | None = None
+    ) -> "OllamaGenerationProvider":
+        return cls(
+            settings.ollama_url,
+            settings.llm_model,
+            allow_remote=settings.ollama_allow_remote,
+            is_local=settings.ollama_is_local,
+            num_ctx=settings.llm_num_ctx,
+            timeout_s=settings.llm_timeout_s,
+            transport=transport,
         )
 
-    def _request(self, method: str, path: str, payload: Any, timeout_s: float) -> Any:
-        if not self._allowed:
-            raise EmbeddingError(
-                "ollama_not_local",
-                "KORPUS_OLLAMA_URL is not a loopback address. Case text would leave this "
-                "machine; set KORPUS_OLLAMA_ALLOW_REMOTE=true only if that is intended.",
-            )
-        try:
-            with (
-                httpx2.Client(
-                    base_url=self._base_url,
-                    transport=self._transport,
-                    trust_env=False,
-                    follow_redirects=False,
-                    timeout=httpx2.Timeout(timeout_s, connect=min(_CONNECT_TIMEOUT_S, timeout_s)),
-                ) as client,
-                client.stream(method, path, json=payload) as response,
-            ):
-                raw = _read_limited(response)
-                status = response.status_code
-        except httpx2.TimeoutException as exc:
-            detail = f"Ollama did not answer within {timeout_s:g} s."
-            raise EmbeddingError("ollama_unavailable", detail, transient=True) from exc
-        except httpx2.HTTPError as exc:
-            detail = f"Ollama is not reachable at {self._base_url} ({type(exc).__name__})."
-            raise EmbeddingError("ollama_unavailable", detail, transient=True) from exc
-
-        if status == 200:
-            try:
-                return json.loads(raw)
-            except ValueError as exc:
-                raise EmbeddingError("embedding_invalid", "Ollama's response is not JSON.") from exc
-        message = _error_message(raw)
-        if status == 404 and _MODEL_NOT_FOUND.match(message):
-            raise self._model_missing()
-        if status == 400 and "context length" in message:
-            raise EmbeddingError("input_too_long", message)
-        if status == 501:
-            raise EmbeddingError(
-                "model_not_embedding", f"Model {self._model!r} cannot produce embeddings."
-            )
-        if status >= 500:
-            raise EmbeddingError(
-                "ollama_unavailable", f"Ollama answered {status}: {message}", transient=True
-            )
-        raise EmbeddingError("ollama_rejected", f"Ollama answered {status}: {message}")
+    def generate(
+        self, system: str, user: str, *, num_predict: int, temperature: float = 0.1
+    ) -> Generation:
+        body = self._call(
+            "/api/chat",
+            {
+                "model": self._model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                "stream": False,
+                "options": {
+                    "num_ctx": self.num_ctx,
+                    "num_predict": num_predict,
+                    "temperature": temperature,
+                },
+            },
+            self._timeout_s,
+        )
+        message = body.get("message")
+        text = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(text, str):
+            raise ModelError("generation_invalid", "The response has no answer text.")
+        prompt_tokens = _positive_int(body.get("prompt_eval_count"))
+        if prompt_tokens is None:
+            raise ModelError("generation_invalid", "The response has no prompt token count.")
+        output_tokens = body.get("eval_count")
+        return Generation(
+            text=text,
+            prompt_tokens=prompt_tokens,
+            output_tokens=output_tokens if isinstance(output_tokens, int) else 0,
+            truncated=body.get("done_reason") == "length",
+        )
 
 
-def _read_limited(response: httpx2.Response) -> bytes:
+def _read_limited(response: httpx2.Response, invalid_code: str) -> bytes:
     data = bytearray()
     for part in response.iter_bytes():
         data += part
         if len(data) > MAX_RESPONSE_BYTES:
-            raise EmbeddingError("embedding_invalid", "Ollama's response is unexpectedly large.")
+            raise ModelError(invalid_code, "Ollama's response is unexpectedly large.")
     return bytes(data)
 
 

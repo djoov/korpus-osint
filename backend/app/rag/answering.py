@@ -1,0 +1,267 @@
+"""Answering a case-scoped question in the background (RAG_DESIGN.md §10-13).
+
+Steps, with the inquiry's status visible to the UI between them:
+1. `retrieving`: embed the question, search the case, store every excerpt with its score.
+2. Below the score floor (or nothing indexed): `insufficient_evidence`, no model call.
+3. `generating`: the best excerpts that fit the context window go to the model, while
+   indexing waits (one model on the GPU at a time).
+4. Citations are checked: invalid ones are removed and counted; no valid citation means
+   `insufficient_evidence` with the model's text kept as uncited output.
+A retried job starts again from step 1. Logs carry ids, timings, counts, and scores,
+never the question or the answer.
+"""
+
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from sqlalchemy import delete
+from sqlalchemy.orm import Session
+
+from app.db.base import utcnow
+from app.jobs.queue import ClaimedJob, JobError
+from app.rag.citations import check_citations
+from app.rag.embeddings import EmbeddingProvider, ModelError
+from app.rag.gate import ModelGate
+from app.rag.models import Inquiry, InquiryExcerpt, InquiryStatus, InsufficientReason
+from app.rag.ollama import OllamaGenerationProvider
+from app.rag.prompt import PROMPT_VERSION, SYSTEM, build_user_message, select_for_prompt
+from app.rag.retrieval import Excerpt, retrieve
+
+logger = logging.getLogger("korpus.answer")
+
+
+@dataclass(frozen=True)
+class AnswerSettings:
+    top_k: int = 8
+    per_source: int = 4
+    min_score: float = 0.45
+    num_predict: int = 700
+
+
+def _job_error(error: ModelError) -> JobError:
+    return JobError(error.code, error.detail, transient=error.transient)
+
+
+class AnswerInquiryHandler:
+    def __init__(
+        self,
+        embeddings: EmbeddingProvider,
+        generation: OllamaGenerationProvider,
+        gate: ModelGate,
+        settings: AnswerSettings,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._embeddings = embeddings
+        self._generation = generation
+        self._gate = gate
+        self._settings = settings
+        self._clock = clock
+
+    def run(self, session: Session, job: ClaimedJob) -> None:
+        inquiry = session.get(Inquiry, job.inquiry_id)
+        if inquiry is None:
+            raise JobError("inquiry_missing", "The question no longer exists.")
+        started = self._clock()
+        log = {"inquiry_id": str(inquiry.id), "case_id": str(inquiry.case_id)}
+        settings = self._settings
+
+        # A retry starts over.
+        session.execute(delete(InquiryExcerpt).where(InquiryExcerpt.inquiry_id == inquiry.id))
+        self._set_status(inquiry, InquiryStatus.RETRIEVING)
+        inquiry.retrieval_params = {
+            "top_k": settings.top_k,
+            "per_source": settings.per_source,
+            "min_score": settings.min_score,
+        }
+        inquiry.embedding_model = self._embeddings.model
+        session.commit()
+
+        try:
+            query = self._embeddings.embed(inquiry.question)
+        except ModelError as error:
+            raise _job_error(error) from error
+        found = retrieve(
+            session,
+            inquiry.case_id,
+            query.vector,
+            model=self._embeddings.model,
+            top_k=settings.top_k,
+            per_source=settings.per_source,
+        )
+        retrieved_at = self._clock()
+        excerpts = found.excerpts
+        inquiry.mixed_digests = len(found.digests) > 1
+        top = excerpts[0].score if excerpts else None
+
+        if not excerpts or top is None or top < settings.min_score:
+            self._store_excerpts(session, inquiry, excerpts, given=0, cited=frozenset())
+            reason = (
+                InsufficientReason.NO_INDEXED_SOURCES
+                if found.indexed_sources == 0
+                else InsufficientReason.BELOW_SCORE_FLOOR
+            )
+            self._finish(inquiry, InquiryStatus.INSUFFICIENT_EVIDENCE, started, reason=reason)
+            logger.info(
+                "inquiry answered without the model",
+                extra=log | {"reason": reason.value, "excerpts": len(excerpts), "top_score": top},
+            )
+            return
+
+        try:
+            model = self._generation.describe()
+        except ModelError as error:
+            raise _job_error(error) from error
+        if model.capabilities is not None and "completion" not in model.capabilities:
+            raise JobError("model_not_generative", f"Model {model.name!r} cannot generate text.")
+
+        given = select_for_prompt(
+            excerpts,
+            inquiry.question,
+            num_ctx=self._generation.num_ctx,
+            num_predict=settings.num_predict,
+        )
+        prompt_excerpts = excerpts[:given]
+        self._store_excerpts(session, inquiry, excerpts, given=given, cited=frozenset())
+        inquiry.llm_model = self._generation.model
+        inquiry.llm_model_digest = model.digest
+        inquiry.prompt_version = PROMPT_VERSION
+        self._set_status(inquiry, InquiryStatus.GENERATING)
+        session.commit()
+
+        with self._gate.generating():
+            try:
+                generated = self._generation.generate(
+                    SYSTEM,
+                    build_user_message(inquiry.question, prompt_excerpts),
+                    num_predict=settings.num_predict,
+                )
+            except ModelError as error:
+                raise _job_error(error) from error
+        generated_at = self._clock()
+
+        if generated.prompt_tokens >= self._generation.num_ctx - settings.num_predict:
+            raise JobError(
+                "context_overflow",
+                f"The prompt used {generated.prompt_tokens} of {self._generation.num_ctx} "
+                "context tokens; the model may not have seen all excerpts.",
+            )
+        checked = check_citations(generated.text, given)
+        inquiry.prompt_tokens = generated.prompt_tokens
+        inquiry.output_tokens = generated.output_tokens
+        inquiry.answer_truncated = generated.truncated
+        inquiry.dropped_citations = checked.dropped
+        self._mark_cited(session, inquiry, checked.cited)
+
+        if checked.cited:
+            inquiry.answer = checked.text
+            self._finish(inquiry, InquiryStatus.ANSWERED, started)
+        elif checked.declined:
+            self._finish(
+                inquiry,
+                InquiryStatus.INSUFFICIENT_EVIDENCE,
+                started,
+                reason=InsufficientReason.MODEL_DECLINED,
+            )
+        else:
+            inquiry.uncited_output = checked.text or generated.text
+            self._finish(
+                inquiry,
+                InquiryStatus.INSUFFICIENT_EVIDENCE,
+                started,
+                reason=InsufficientReason.NO_VALID_CITATION,
+            )
+        if checked.dropped:
+            logger.warning(
+                "model cited excerpts it was not given", extra=log | {"dropped": checked.dropped}
+            )
+        logger.info(
+            "inquiry finished",
+            extra=log
+            | {
+                "status": inquiry.status,
+                "excerpts": len(excerpts),
+                "given": given,
+                "cited": len(checked.cited),
+                "top_score": round(top, 4),
+                "prompt_tokens": generated.prompt_tokens,
+                "output_tokens": generated.output_tokens,
+                "retrieve_ms": round((retrieved_at - started) * 1000),
+                "generate_ms": round((generated_at - retrieved_at) * 1000),
+                "model": self._generation.model,
+            },
+        )
+
+    def on_failure(
+        self, session: Session, job: ClaimedJob, error: JobError, will_retry: bool
+    ) -> None:
+        inquiry = session.get(Inquiry, job.inquiry_id)
+        if inquiry is None:
+            return
+        inquiry.error_code = error.code
+        inquiry.error_detail = error.detail or None
+        if will_retry:
+            self._set_status(inquiry, InquiryStatus.QUEUED)
+        else:
+            inquiry.status = InquiryStatus.FAILED.value
+            inquiry.finished_at = utcnow()
+            inquiry.updated_at = inquiry.finished_at
+
+    # --- helpers ------------------------------------------------------------------
+
+    @staticmethod
+    def _set_status(inquiry: Inquiry, status: InquiryStatus) -> None:
+        inquiry.status = status.value
+        inquiry.updated_at = utcnow()
+
+    def _finish(
+        self,
+        inquiry: Inquiry,
+        status: InquiryStatus,
+        started: float,
+        *,
+        reason: InsufficientReason | None = None,
+    ) -> None:
+        inquiry.status = status.value
+        inquiry.insufficient_reason = reason.value if reason else None
+        inquiry.error_code = None
+        inquiry.error_detail = None
+        inquiry.duration_ms = round((self._clock() - started) * 1000)
+        inquiry.finished_at = utcnow()
+        inquiry.updated_at = inquiry.finished_at
+
+    @staticmethod
+    def _store_excerpts(
+        session: Session,
+        inquiry: Inquiry,
+        excerpts: list[Excerpt],
+        *,
+        given: int,
+        cited: frozenset[int],
+    ) -> None:
+        session.execute(delete(InquiryExcerpt).where(InquiryExcerpt.inquiry_id == inquiry.id))
+        for rank, excerpt in enumerate(excerpts, start=1):
+            session.add(
+                InquiryExcerpt(
+                    inquiry_id=inquiry.id,
+                    rank=rank,
+                    chunk_id=excerpt.chunk_id,
+                    document_id=excerpt.document_id,
+                    source_id=excerpt.source_id,
+                    score=excerpt.score,
+                    in_prompt=rank <= given,
+                    cited=rank in cited,
+                    char_start=excerpt.char_start,
+                    char_end=excerpt.char_end,
+                    page=excerpt.page,
+                    text=excerpt.text,
+                )
+            )
+        session.flush()
+
+    @staticmethod
+    def _mark_cited(session: Session, inquiry: Inquiry, cited: frozenset[int]) -> None:
+        for row in session.query(InquiryExcerpt).filter(InquiryExcerpt.inquiry_id == inquiry.id):
+            row.cited = row.rank in cited

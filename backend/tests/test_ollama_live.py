@@ -8,7 +8,7 @@ import httpx2
 import pytest
 
 from app.core.config import Settings
-from app.rag.embeddings import EmbeddingError
+from app.rag.embeddings import ModelError
 from app.rag.ollama import OllamaEmbeddingProvider
 
 
@@ -51,6 +51,6 @@ def test_real_embeddings_are_unit_vectors_and_cross_lingual(
 
 
 def test_over_long_input_is_refused_not_truncated(live: OllamaEmbeddingProvider) -> None:
-    with pytest.raises(EmbeddingError) as info:
+    with pytest.raises(ModelError) as info:
         live.embed("kata " * 12_000)
     assert info.value.code == "input_too_long"

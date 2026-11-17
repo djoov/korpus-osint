@@ -17,7 +17,7 @@ from app.jobs import queue
 from app.jobs.models import IngestionJob, JobKind
 from app.jobs.worker import Worker
 from app.rag.chunker import CHUNKER_NAME, MAX_CHARS
-from app.rag.embeddings import Embedding, EmbeddingError, ModelInfo
+from app.rag.embeddings import Embedding, ModelError, ModelInfo
 from app.rag.indexing import IndexDocumentHandler, IndexProgress, enqueue_indexing
 from app.rag.models import EMBEDDING_DIMENSION, Chunk, ChunkEmbedding
 from app.sources.models import Document, Source
@@ -41,7 +41,7 @@ class FakeProvider:
         dimension: int = EMBEDDING_DIMENSION,
         tokens: Callable[[str], int] = lambda t: max(1, len(t) // 4),
         fail_at: int | None = None,
-        error: EmbeddingError | None = None,
+        error: ModelError | None = None,
         too_long_over: int | None = None,
     ) -> None:
         self.model = "bge-m3"
@@ -61,7 +61,7 @@ class FakeProvider:
             assert self._error is not None
             raise self._error
         if self._too_long_over is not None and len(text) > self._too_long_over:
-            raise EmbeddingError("input_too_long", "the input length exceeds the context length")
+            raise ModelError("input_too_long", "the input length exceeds the context length")
         seed = int(hashlib.sha256(text.encode()).hexdigest()[:8], 16)
         vector = [0.0] * self.dimension
         vector[seed % self.dimension] = 1.0
@@ -225,7 +225,7 @@ def test_a_failure_writes_nothing_and_a_transient_one_is_retried(
 ) -> None:
     document = parsed_document(db_session)
     queue_index(db_session, document)
-    error = EmbeddingError("ollama_unavailable", "Ollama is not reachable.", transient=True)
+    error = ModelError("ollama_unavailable", "Ollama is not reachable.", transient=True)
 
     worker(session_factory, FakeProvider(fail_at=3, error=error)).run_once()
 
@@ -242,7 +242,7 @@ def test_a_permanent_failure_marks_the_document_failed(
 ) -> None:
     document = parsed_document(db_session)
     queue_index(db_session, document)
-    error = EmbeddingError("model_missing", "Run: ollama pull bge-m3")
+    error = ModelError("model_missing", "Run: ollama pull bge-m3")
 
     worker(session_factory, FakeProvider(fail_at=1, error=error)).run_once()
 

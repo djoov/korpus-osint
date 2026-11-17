@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 
-class EmbeddingError(Exception):
+class ModelError(Exception):
     """A failed embedding call. `transient` errors may succeed later (retry with backoff).
 
     Codes (RAG_DESIGN.md §5): `ollama_unavailable` (transient), `ollama_not_local`,
@@ -29,6 +29,7 @@ class ModelInfo:
     dimension: int | None  # from model metadata; responses are still checked
     context_length: int | None
     supports_embedding: bool | None  # None if the runtime does not report capabilities
+    capabilities: tuple[str, ...] | None = None  # e.g. ("completion", "vision")
 
 
 @dataclass(frozen=True)
@@ -45,20 +46,20 @@ class EmbeddingProvider(Protocol):
     def dimension(self) -> int: ...
 
     def describe(self) -> ModelInfo:
-        """Look up the installed model. Raises EmbeddingError."""
+        """Look up the installed model. Raises ModelError."""
         ...
 
     def embed(self, text: str) -> Embedding:
-        """Embed one text, never truncated. Raises EmbeddingError."""
+        """Embed one text, never truncated. Raises ModelError."""
         ...
 
 
 def check_vector(value: Any, dimension: int) -> list[float]:
     """The vector as a list of finite floats of exactly `dimension` elements."""
     if not isinstance(value, list):
-        raise EmbeddingError("embedding_invalid", "The embedding is not a list of numbers.")
+        raise ModelError("embedding_invalid", "The embedding is not a list of numbers.")
     if len(value) != dimension:
-        raise EmbeddingError(
+        raise ModelError(
             "dimension_mismatch",
             f"The model returned {len(value)} dimensions; {dimension} are configured.",
         )
@@ -66,8 +67,8 @@ def check_vector(value: Any, dimension: int) -> list[float]:
     for number in value:
         # bool is an int subclass; JSON true/false is not a coordinate.
         if isinstance(number, bool) or not isinstance(number, int | float):
-            raise EmbeddingError("embedding_invalid", "The embedding contains a non-number.")
+            raise ModelError("embedding_invalid", "The embedding contains a non-number.")
         if not math.isfinite(number):
-            raise EmbeddingError("embedding_invalid", "The embedding contains NaN or infinity.")
+            raise ModelError("embedding_invalid", "The embedding contains NaN or infinity.")
         vector.append(float(number))
     return vector

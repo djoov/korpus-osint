@@ -83,6 +83,15 @@ class Settings(BaseSettings):
     embedding_model: str = Field(default="bge-m3", min_length=1, pattern=r"^[\w.:/-]+$")
     embedding_dimension: int = Field(default=1024, ge=1, le=16_000)
 
+    # Answer generation and retrieval (RAG_DESIGN.md §10-13).
+    llm_model: str = Field(default="gemma3:4b", min_length=1, pattern=r"^[\w.:/-]+$")
+    llm_timeout_s: float = Field(default=600.0, gt=0, le=3600)
+    llm_num_ctx: int = Field(default=8192, ge=2048, le=131_072)
+    llm_num_predict: int = Field(default=700, ge=64, le=4096)
+    retrieval_top_k: int = Field(default=8, ge=1, le=50)
+    retrieval_per_source: int = Field(default=4, ge=1, le=50)
+    retrieval_min_score: float = Field(default=0.45, ge=-1.0, le=1.0)
+
     @field_validator("ollama_url")
     @classmethod
     def _plain_http_base_url(cls, value: str) -> str:

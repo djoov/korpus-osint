@@ -99,7 +99,11 @@ Exit criteria:
 ## Phase 4 — Retrieval and investigation chat
 Status: In progress
 
-Design (Accepted 2026-11-17): `RAG_DESIGN.md` Part 2 (spike results, retrieval, generation, citation checking, background answering, interface). Milestones 4A (retrieval, Gemma adapter, answer job, API) and 4B (Ask tab, citation view, calibration) follow in that order.
+Design (Accepted 2026-11-17): `RAG_DESIGN.md` Part 2 (spike results, retrieval, generation, citation checking, background answering, interface). 
+| Milestone | Scope | Status |
+|---|---|---|
+| 4A | `inquiry` tables, retrieval, Gemma adapter and generation status, prompt and context budget, citation checking, `answer_inquiry` job with the indexing gate, API | Implemented (2026-11-17) |
+| 4B | Ask tab, answer view with citations and highlighted passages, question history, calibration with a question set, documentation | Planned |
 
 Deliverables:
 - Case-scoped semantic retrieval.

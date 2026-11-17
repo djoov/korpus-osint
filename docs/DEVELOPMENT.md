@@ -100,6 +100,10 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | GET | `/api/documents/{id}/chunks?limit&offset` | The chunks of one capture, in order, verbatim, with model and chunker. |
 | POST | `/api/documents/{id}/index` | Queue indexing of one capture again (`202`). `409 index_in_progress` or `409 text_missing`. |
 | POST | `/api/cases/{id}/index/retry-failed` | Queue indexing again for every capture in the case whose indexing failed; answers `{"queued": n}`. |
+| POST | `/api/cases/{id}/inquiries` `{"question": "…"}` | Ask a question about the case (`202`); the answer is prepared in the background. `409 case_archived`. |
+| GET | `/api/inquiries/{id}` | Status, answer, and every retrieved excerpt (label `S<n>`, score, given to the model, cited, passage, source). |
+| GET | `/api/cases/{id}/inquiries?limit&offset` | The case's questions, newest first. |
+| GET | `/api/system/generation` | Whether questions can be answered: the answering model is installed, generates text, and supports the configured context. Does not load the model. |
 | GET | `/api/system/embedding` | Whether documents can be indexed: Ollama reachable, model installed and its digest, dimension as configured / declared by the model / held by the database column; `problems` explains anything missing. Does not load the model. |
 | POST | `/api/cases` | Create a case. |
 | GET | `/api/cases?status=active\|archived\|all&limit&offset` | List cases, most recently updated first. |
@@ -168,6 +172,9 @@ Indexing (Phase 3) sends chunk text to Ollama at `KORPUS_OLLAMA_URL`, which must
 
 Every capture with extracted text is indexed automatically, one document at a time, at roughly one second per chunk (a long web page has 40 to 60 chunks). If Ollama is off, sources are still collected and readable, the case page says indexing is paused, and failed captures can be queued again with **Retry failed indexing**. Inspect the index: `SELECT index_status, count(*) FROM document GROUP BY 1;`
 
+### Questions (Gemma 3 4B)
+Answering needs `gemma3:4b` in Ollama (`ollama pull gemma3:4b`); check with `GET /api/system/generation`. An answer takes about 20–90 s on a 4 GB GPU, mostly reading the excerpts; indexing pauses while a question is answered. Only one model fits in that VRAM, so Ollama swaps models between indexing and answering (a few seconds each way).
+
 ## Tests and checks
 
 The database must be running for backend tests that use it.
@@ -214,6 +221,7 @@ What is covered:
 - RAG schema: vectors round-trip and rank by cosine distance, wrong dimension refused, chunk checks (offsets match text, pages, token count), unique ordinal, embeddings deleted with their chunk, `index_document` job targets; migration `0005` downgrade.
 - `GET /api/system/embedding`: ready, Ollama down, model missing, dimension mismatch with model or column, generation model configured.
 - Indexing: verbatim chunks with embeddings and digest, PDF pages, splitting over the token limit and over the model context, same-text rule, all or nothing on failure, transient retry and permanent failure, re-indexing replaces chunks, dimension mismatch, missing text, lease extension and lost lease, queued once, one index job at a time (and claims waiting on the advisory lock), API (status per capture and source, chunk paging, retry, retry-failed per case), Fetch again not blocked by indexing; migration `0006` backfill order and downgrade.
+- Answering: citation parsing (single, grouped, malformed, out of range removed and counted, duplicates, declining), context budget, prompt layout and provenance labels, hostile excerpt text passed verbatim, Gemma adapter request (context, temperature, no streaming), cut-off answers, failures and the loopback rule; retrieval (case isolation, latest indexed capture only, per-source cap, order, other models ignored, mixed digests); the answer job (answered with checked citations, gate held while generating, score floor without a model call, no indexed sources, declined and uncited answers, context overflow, transient retry), API (ask, read, list, validation, archived and unknown cases), citations surviving re-indexing, generation status, indexing pausing while an answer is generated; migration `0007` downgrade.
 - Frontend indexing: status through Indexing to Indexed in the list, indexed count and Retry failed indexing, chunk view with paging, progress while indexing with Fetch again still available, failure reason and Retry indexing, same-text explanation, paused notice on the case page.
 - Frontend interface: source search and status filters with counts, "Add material" switching and file drop (one file at a time), case page tabs with counts and a hidden inactive panel, breadcrumb with the case name, "Open original" link attributes, find-in-text (literal matching, current mark, next and Enter, no matches), plain-language error codes and job kinds, relative times, http(s)-only links.
 - Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), Feeds (add, refused address, duplicate, Poll now, refresh of the sources list when a poll ends, failure reason, read-only when archived), polling that stops when work (including text extraction) is done, Retry and Fetch again.
@@ -246,6 +254,12 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_OLLAMA_TIMEOUT_S` | `180` | Per embedding request; covers loading the model. |
 | `KORPUS_EMBEDDING_MODEL` | `bge-m3` | Ollama model name. |
 | `KORPUS_EMBEDDING_DIMENSION` | `1024` | Must equal the model's output and the database column; a mismatch stops indexing. |
+| `KORPUS_LLM_MODEL` | `gemma3:4b` | Ollama model that answers questions. |
+| `KORPUS_LLM_TIMEOUT_S` | `600` | Per answer; covers loading the model and a slow prompt. |
+| `KORPUS_LLM_NUM_CTX` | `8192` | Context window always sent to Ollama (its default is smaller and truncates silently). |
+| `KORPUS_LLM_NUM_PREDICT` | `700` | Maximum answer length in tokens. |
+| `KORPUS_RETRIEVAL_TOP_K` / `_PER_SOURCE` | `8` / `4` | Excerpts retrieved per question, and at most this many from one source. |
+| `KORPUS_RETRIEVAL_MIN_SCORE` | `0.45` | Below this cosine similarity for the best excerpt, the answer is "insufficient evidence" without calling the model. Calibrated in 4B. |
 | `KORPUS_ALLOW_REMOTE` | `false` | `true` permits a non-loopback `KORPUS_HOST`. Korpus has no authentication (ADR-0003); only use this if you accept that risk. |
 
 ## Logging

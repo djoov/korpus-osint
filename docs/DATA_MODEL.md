@@ -168,9 +168,11 @@ Primary key: `(chunk_id, model)`. Embeddings live apart from chunks so the embed
 ### 5.6 `inquiry` and `inquiry_context` (Phase 4)
 An inquiry is one chat question and its generated answer. It is analysis, never source material.
 
-`inquiry`: `id`, `case_id`, `question`, `answer` (null while running), `outcome` (`answered` \| `insufficient_evidence` \| `failed`), `llm_model`, `llm_model_digest`, `embedding_model`, `prompt_version`, `retrieval_params` (jsonb: top-k, threshold), `duration_ms`, `error_detail`, `created_at`.
+Implemented in Phase 4A (migration `0007`, `RAG_DESIGN.md` §10-13).
 
-`inquiry_context`: `inquiry_id`, `chunk_id`, `rank`, `score`, `cited` (bool). It records every chunk given to the model and which ones the answer cited. The backend sets `cited = true` only for citations that match a retrieved chunk; references the model invents are dropped and logged.
+`inquiry`: `id`, `case_id`, `question` (1–1,000 characters), `status` (`queued` → `retrieving` → `generating` → `answered` \| `insufficient_evidence` \| `failed`), `insufficient_reason` (`no_indexed_sources` \| `below_score_floor` \| `model_declined` \| `no_valid_citation`), `answer` (only with valid citations), `uncited_output` (the model's text when it cited nothing valid; kept, never shown as an answer), `answer_truncated`, `dropped_citations` (references to excerpts the model was not given, removed from the text), `mixed_digests`, `llm_model`, `llm_model_digest`, `embedding_model`, `prompt_version`, `retrieval_params` (jsonb: top-k, per-source cap, score floor), `prompt_tokens`, `output_tokens`, `duration_ms`, `error_code`, `error_detail`, `created_at`, `updated_at`, `finished_at`.
+
+`inquiry_context`: primary key `(inquiry_id, rank)`; `chunk_id` (null once re-indexing replaces the chunk), `document_id`, `source_id`, `score`, `in_prompt` (given to the model, or retrieved but over the context budget or below the score floor), `cited`, and a copy of the passage: `char_start`, `char_end`, `page`, `text`. The copy keeps a citation traceable after re-indexing; the range points into the document's immutable `extracted_text`. The backend sets `cited = true` only for citations of excerpts the model was given.
 
 Conversation threads (multi-turn) are not modelled yet. Each inquiry stands alone.
 

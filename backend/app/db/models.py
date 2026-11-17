@@ -3,7 +3,7 @@
 from app.cases.models import InvestigationCase
 from app.feeds.models import Feed
 from app.jobs.models import IngestionJob
-from app.rag.models import Chunk, ChunkEmbedding
+from app.rag.models import Chunk, ChunkEmbedding, Inquiry, InquiryExcerpt
 from app.sources.models import Document, Source
 
 __all__ = [
@@ -12,6 +12,8 @@ __all__ = [
     "Document",
     "Feed",
     "IngestionJob",
+    "Inquiry",
+    "InquiryExcerpt",
     "InvestigationCase",
     "Source",
 ]
