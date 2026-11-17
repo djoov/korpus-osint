@@ -136,7 +136,7 @@ Consequences: an answer takes from about 25 s to over 90 s, mostly reading the p
 1. The question (1–1,000 characters) is embedded with the same provider and model as the chunks (`truncate: false`).
 2. Exact cosine search (`<=>`), filtered first by case, over embeddings of the configured model. Only the **latest indexed capture of each source** takes part (earlier captures keep their chunks for answers that already cite them).
 3. **Top 8** by similarity, at most **4 per source**, so one long document cannot crowd out the others. Every candidate is stored with its rank and score (`inquiry_context`), cited or not.
-4. **Score floor 0.6** (calibrated in 4B, §17; 0.45 in 4A): if the best excerpt scores below it, the answer is "insufficient evidence" without calling the model (2 s instead of 15–90 s). Stored with each inquiry (`retrieval_params`).
+4. **Score floor 0.45:** if the best excerpt scores below it, the answer is "insufficient evidence" without calling the model (2 s instead of 15–90 s). It only stops clearly unrelated questions; the model, the citation check, and the support check decide the rest. Absolute similarity depends on how a question is worded, so a higher floor refused answerable questions (§17). Stored with each inquiry (`retrieval_params`).
 5. **Relative window 0.08** (added in 4B, approved 2026-11-17): only excerpts scoring within 0.08 of the best one are given to the model; the others are still stored and shown as "not given to the model". In the 4A live check the model answered a QUIC question from weaker excerpts of an unrelated RFC; with the window the same question is answered from the right one (§17).
 6. If embeddings of more than one model digest exist in the case, the answer says so (mixed weights rank less reliably); re-indexing resolves it.
 
@@ -218,5 +218,14 @@ The exceptions: a list of three languages cited from three passages, each holdin
 | References to excerpts not given | 0 | 0 |
 
 The two answerable questions not answered: the bare date (above), and one the model itself declined. Answers took 12–26 s. Limits: 15 questions on one machine's data; the thresholds are settings (`KORPUS_RETRIEVAL_MIN_SCORE`, `KORPUS_RETRIEVAL_RELATIVE_WINDOW`, `KORPUS_SUPPORT_MIN_SCORE`) and should be checked again on other material.
+
+### Correction after first use (2026-11-17)
+The project owner's first questions on their own document (a 10-page Indonesian PDF about 2026 hacking cases) were all refused below the 0.6 floor. "siapa yang dirugikan US$ 6,36 miliar?" ranked the right passages first and second (both contain "6,36"), but the best score was 0.528; worded more specifically ("Siapa korban pencurian kripto senilai US$ 6,36 miliar?") it was 0.655. Answerable questions can therefore score below unanswerable ones in another corpus (0.541 above), and no fixed floor separates them.
+
+Changes:
+- Floor back to **0.45**, where it only stops clearly unrelated questions.
+- A one-word statement is a claim for the support check. "Binance [S1]", the correct answer, produced no claim under the three-word minimum and was hidden as unsupported.
+
+Third run of the question set with both changes: 7 of 9 answerable questions answered (as in the second run), 6 of 6 unanswerable refused (2 by the floor, 3 declined by the model, 1 with a bare uncited number "66" not shown), no wrong answer shown. The owner's question is answered "Binance [S1]", supported by its words. Refusing an unrelated question that passes the floor takes 6–20 s instead of 2 s. The run also showed that summary questions ("apa isi dokumen ini?") get a summary of the four closest passages only, not of the whole document.
 
 Phase 4 exit criteria (`IMPLEMENTATION_PLAN.md`): questions retrieve relevant chunks (4A retrieval, 4B calibration), answers cite actual retrieved sources (4A checking, 4B view), no fabricated source references (removed and counted by 4A, measured in 4B).

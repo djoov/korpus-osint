@@ -18,7 +18,9 @@ _NUMBER = re.compile(r"\d+")
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|\n+")
 _WORD = re.compile(r"\w+")
 _SPACE_BEFORE_PUNCT = re.compile(r"\s+([.,;:!?…])")
-MIN_CLAIM_WORDS = 3
+# A piece with no words is only citation markers (e.g. "[S1]" after the full stop) and
+# joins a neighbouring sentence. One word is a claim: "Binance [S1]" answers "who?".
+MIN_CLAIM_WORDS = 1
 
 
 @dataclass

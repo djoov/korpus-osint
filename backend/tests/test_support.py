@@ -53,3 +53,10 @@ def test_lexical_coverage_counts_words_and_numbers() -> None:
     # A list spread over several cited passages is covered by their union.
     union = "now available in Persian. now available in Russian. now available in German."
     assert lexical_coverage("Persian, Russian, and German", union) == 1.0
+
+
+def test_a_one_word_answer_is_a_claim() -> None:
+    """Live: "Binance [S1]" answered "who lost US$ 6.36 billion?" and was hidden because
+    claims needed three words."""
+    assert [(c.text, c.labels) for c in claims("Binance [S1]")] == [("Binance", [1])]
+    assert [(c.text, c.labels) for c in claims("[S2]")] == []

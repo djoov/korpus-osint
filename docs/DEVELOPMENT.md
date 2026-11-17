@@ -261,7 +261,7 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_LLM_NUM_CTX` | `8192` | Context window always sent to Ollama (its default is smaller and truncates silently). |
 | `KORPUS_LLM_NUM_PREDICT` | `700` | Maximum answer length in tokens. |
 | `KORPUS_RETRIEVAL_TOP_K` / `_PER_SOURCE` | `8` / `4` | Excerpts retrieved per question, and at most this many from one source. |
-| `KORPUS_RETRIEVAL_MIN_SCORE` | `0.6` | Below this cosine similarity for the best excerpt, the answer is "insufficient evidence" without calling the model (calibrated, `RAG_DESIGN.md` §17). |
+| `KORPUS_RETRIEVAL_MIN_SCORE` | `0.45` | Below this cosine similarity for the best excerpt, the answer is "insufficient evidence" without calling the model. Only clearly unrelated questions are stopped here; the model and the support check decide the rest (`RAG_DESIGN.md` §17). |
 | `KORPUS_RETRIEVAL_RELATIVE_WINDOW` | `0.08` | Only excerpts within this distance of the best score are given to the model. |
 | `KORPUS_SUPPORT_MIN_SCORE` | `0.6` | A cited sentence is supported when it reaches this similarity to a sentence of a cited passage (or 80% of its words occur in the cited passages). |
 | `KORPUS_ALLOW_REMOTE` | `false` | `true` permits a non-loopback `KORPUS_HOST`. Korpus has no authentication (ADR-0003); only use this if you accept that risk. |

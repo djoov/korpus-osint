@@ -4,6 +4,10 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Fixed — first use of the Ask tab
+- Every question on the owner's own PDF was refused as "not enough evidence": the 0.6 score floor depends on how a question is worded and rejected answerable questions (best score 0.528 with the right passages ranked first). The floor is back to 0.45; the model, citation check, and support check decide the rest (`RAG_DESIGN.md` §17).
+- One-word answers ("Binance [S1]") were hidden as unsupported because the support check needed three words per sentence.
+
 ### Docs
 - Architecture infographic committed and referenced from `SYSTEM_ARCHITECTURE.md`, with the intended differences between the picture and the implementation.
 - OpenOSINT added to Phase 5 (after evaluation and approval), and to `MVP_SCOPE.md` and `TECH_STACK.md`.
@@ -14,7 +18,7 @@ All notable project changes should be documented here.
 - Support check for every cited sentence (closest-sentence similarity or word coverage); unsupported statements are marked, and an answer whose citations all fail is not shown as an answer (migration `0008`: `citation_checks`, `unsupported_citations`, reason `unsupported_citations`; `KORPUS_SUPPORT_MIN_SCORE`).
 
 ### Changed
-- Score floor 0.45 → 0.6 after calibration (`RAG_DESIGN.md` §17).
+- Score floor 0.45 → 0.6 after calibration (`RAG_DESIGN.md` §17); reverted to 0.45 after first use, see Fixed above.
 
 ### Fixed — found while building 4B
 - "Model not installed" named the embedding model and `ollama pull bge-m3` even when the answering model was missing; the message now relies on the backend's detail, which names the right model.

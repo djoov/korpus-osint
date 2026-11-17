@@ -174,7 +174,7 @@ def test_a_question_is_answered_with_checked_citations(
     assert inquiry.retrieval_params == {
         "top_k": 8,
         "per_source": 4,
-        "min_score": 0.6,
+        "min_score": 0.45,
         "relative_window": 0.08,
         "support_min_score": 0.6,
     }
@@ -634,3 +634,17 @@ def test_a_short_list_answer_is_supported_by_its_words(
     [check] = inquiry.citation_checks
     assert check["lexical"] == 1.0 and check["supported"] is True
     assert inquiry.status == "answered"
+
+
+def test_a_one_word_answer_is_checked_and_shown(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    inquiry = ask(db_session, flood.case_id, "Di mana selisih anggaran banjir ditemukan?")
+
+    run_all(session_factory, FakeGeneration("Kecamatan [S1]"), ModelGate())
+
+    inquiry = fresh(db_session, inquiry)
+    assert inquiry.status == "answered" and inquiry.answer == "Kecamatan [S1]"
+    [check] = inquiry.citation_checks
+    assert check["lexical"] == 1.0 and check["supported"] is True

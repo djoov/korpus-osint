@@ -37,7 +37,7 @@ logger = logging.getLogger("korpus.answer")
 class AnswerSettings:
     top_k: int = 8
     per_source: int = 4
-    min_score: float = 0.6
+    min_score: float = 0.45
     relative_window: float = 0.08
     support_min_score: float = 0.6
     num_predict: int = 700
@@ -166,7 +166,9 @@ class AnswerInquiryHandler:
         inquiry.citation_checks = checks or None
         inquiry.unsupported_citations = sum(not c["supported"] for c in checks)
 
-        if checked.cited and any(c["supported"] for c in checks):
+        # Valid citations but no sentence to check (cannot happen with one-word claims,
+        # kept as a guard): the citations alone decide, as before the support check.
+        if checked.cited and (not checks or any(c["supported"] for c in checks)):
             inquiry.answer = checked.text
             self._finish(inquiry, InquiryStatus.ANSWERED, started)
         elif checked.cited:
