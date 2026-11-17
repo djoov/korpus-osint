@@ -1,11 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Feed } from "../api/feeds";
 import type { Job } from "../api/sources";
-import { FeedsSection } from "../components/FeedsSection";
 import { json, mockFetch } from "../test/fetchMock";
+import { CaseMaterial } from "../test/harness";
 
 const caseId = "11111111-1111-4111-8111-111111111111";
 const feedId = "33333333-3333-4333-8333-333333333333";
@@ -63,9 +62,13 @@ const page = (items: Feed[]) => ({ items, total: items.length, limit: 200, offse
 
 function renderSection(archived = false, onSourcesChanged = () => {}) {
   return render(
-    <MemoryRouter>
-      <FeedsSection caseId={caseId} archived={archived} onSourcesChanged={onSourcesChanged} />
-    </MemoryRouter>,
+    <CaseMaterial
+      caseId={caseId}
+      list="feeds"
+      kind="feed"
+      archived={archived}
+      onSourcesChanged={onSourcesChanged}
+    />,
   );
 }
 
@@ -84,7 +87,7 @@ describe("Feeds", () => {
       return json(page(added ? [polled] : []));
     });
     renderSection();
-    expect(await screen.findByText("No feeds yet.")).toBeTruthy();
+    expect(await screen.findByText(/No feeds yet/)).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("Add an RSS or Atom feed"), {
       target: { value: ` ${FEED_URL} ` },
@@ -93,7 +96,7 @@ describe("Feeds", () => {
 
     expect(await screen.findByText("Kabar Contoh - Nasional")).toBeTruthy();
     expect(screen.getByText(FEED_URL)).toBeTruthy();
-    expect(screen.getByText("12 new sources from 20 entries")).toBeTruthy();
+    expect(screen.getByText("Last poll: 12 new sources from 20 entries")).toBeTruthy();
     expect(screen.getByText("12 sources in this case")).toBeTruthy();
     expect(screen.getByText("Active")).toBeTruthy();
     const post = calls.find((c) => c.method === "POST");
@@ -161,7 +164,7 @@ describe("Feeds", () => {
     state = { ...polled, last_new_items: 3, source_count: 15 };
     await act(() => vi.advanceTimersByTimeAsync(2100));
 
-    expect(await screen.findByText("3 new sources from 20 entries")).toBeTruthy();
+    expect(await screen.findByText("Last poll: 3 new sources from 20 entries")).toBeTruthy();
     expect(onSourcesChanged).toHaveBeenCalledTimes(1);
     const settled = calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
@@ -184,11 +187,12 @@ describe("Feeds", () => {
     );
     renderSection();
 
-    expect(
-      await screen.findByText(
-        "Last poll failed: unsupported_content_type: This address serves a web page, not an RSS or Atom feed.",
-      ),
-    ).toBeTruthy();
+    const problem = await screen.findByRole("alert");
+    expect(problem.textContent).toContain("Last poll failed: This kind of content is not supported");
+    expect(problem.textContent).toContain(
+      "This address serves a web page, not an RSS or Atom feed.",
+    );
+    expect(problem.textContent).toContain("unsupported_content_type");
     expect(screen.getByText("Failed")).toBeTruthy();
     expect(screen.queryByText("Not polled yet")).toBeNull();
   });

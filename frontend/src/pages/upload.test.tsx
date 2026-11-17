@@ -1,10 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SourceDetail, SourceSummary } from "../api/sources";
-import { SourcesSection } from "../components/SourcesSection";
 import { json, mockFetch } from "../test/fetchMock";
+import { CaseMaterial } from "../test/harness";
 
 const caseId = "11111111-1111-4111-8111-111111111111";
 const sourceId = "33333333-3333-4333-8333-333333333333";
@@ -45,11 +44,7 @@ const detail: SourceDetail = {
 const page = (items: SourceSummary[]) => ({ items, total: items.length, limit: 200, offset: 0 });
 
 function renderSection() {
-  return render(
-    <MemoryRouter>
-      <SourcesSection caseId={caseId} archived={false} />
-    </MemoryRouter>,
-  );
+  return render(<CaseMaterial caseId={caseId} list="sources" kind="file" />);
 }
 
 function pdf(name = "laporan.pdf", type = "application/pdf"): File {
@@ -161,9 +156,9 @@ describe("parsing status", () => {
     });
     renderSection();
 
-    expect(await screen.findByText("Text pending")).toBeTruthy();
+    expect(await screen.findByText("Extracting text")).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(2100));
-    expect(await screen.findByText("Text extracted")).toBeTruthy();
+    expect(await screen.findByText("Text ready", { selector: ".badge" })).toBeTruthy();
 
     const settled = listCalls;
     await act(() => vi.advanceTimersByTimeAsync(10_000));

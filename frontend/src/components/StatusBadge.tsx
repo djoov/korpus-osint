@@ -1,12 +1,11 @@
 import type { JobStatus, ParseStatus, SourceStatus } from "../api/sources";
-
-type Tone = "neutral" | "busy" | "ok" | "warn" | "bad";
+import type { Tone } from "../sourceState";
 
 const SOURCE: Record<SourceStatus, [string, Tone]> = {
-  pending: ["Pending", "busy"],
-  fetching: ["Fetching", "busy"],
-  captured: ["Captured", "ok"],
-  failed: ["Failed", "bad"],
+  pending: ["Waiting to collect", "busy"],
+  fetching: ["Collecting", "busy"],
+  captured: ["Collected", "ok"],
+  failed: ["Collection failed", "bad"],
 };
 
 const PARSE: Record<ParseStatus, [string, Tone]> = {
@@ -19,11 +18,11 @@ const PARSE: Record<ParseStatus, [string, Tone]> = {
 const JOB: Record<JobStatus, [string, Tone]> = {
   queued: ["Queued", "busy"],
   running: ["Running", "busy"],
-  succeeded: ["Succeeded", "ok"],
+  succeeded: ["Done", "ok"],
   failed: ["Failed", "bad"],
 };
 
-function Badge({ label, tone }: { label: string; tone: Tone }) {
+export function Badge({ label, tone }: { label: string; tone: Tone }) {
   return <span className={`badge badge--${tone}`}>{label}</span>;
 }
 

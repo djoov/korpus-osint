@@ -3,18 +3,43 @@ import { Link, useParams } from "react-router";
 
 import { type Case, type CaseFields, archiveCase, getCase, reopenCase, updateCase } from "../api/cases";
 import { ApiError } from "../api/client";
+import { AddMaterial, type MaterialKind } from "../components/AddMaterial";
+import { Breadcrumbs } from "../components/Breadcrumbs";
 import { CaseForm } from "../components/CaseForm";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { FeedsSection } from "../components/FeedsSection";
 import { SourcesSection } from "../components/SourcesSection";
-import { formatDateTime } from "../format";
+import { formatDateTime, formatRelative } from "../format";
 
-function Field({ label, value }: { label: string; value: string | null }) {
+type Tab = "sources" | "feeds";
+
+function CaseBrief({ kase, onEdit }: { kase: Case; onEdit?: () => void }) {
+  const fields = [
+    { label: "Objective", value: kase.objective },
+    { label: "Scope", value: kase.scope },
+    { label: "Description", value: kase.description },
+  ].filter((f) => f.value);
+
+  if (fields.length === 0) {
+    return onEdit ? (
+      <p className="brief brief--empty">
+        Write down what this case should answer and what is in or out of scope, so the material
+        you collect stays focused.{" "}
+        <button type="button" className="link" onClick={onEdit}>
+          Add objective and scope
+        </button>
+      </p>
+    ) : null;
+  }
   return (
-    <div className="field">
-      <dt>{label}</dt>
-      <dd>{value ?? <span className="muted">Not set</span>}</dd>
-    </div>
+    <dl className="brief">
+      {fields.map((f) => (
+        <div key={f.label} className="brief__item">
+          <dt>{f.label}</dt>
+          <dd>{f.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -25,8 +50,11 @@ export function CaseDetailPage() {
   const [actionError, setActionError] = useState<unknown>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [sourcesRefresh, setSourcesRefresh] = useState(0);
-  const refreshSources = useCallback(() => setSourcesRefresh((n) => n + 1), []);
+  const [tab, setTab] = useState<Tab>("sources");
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [sourceCount, setSourceCount] = useState<number | null>(null);
+  const [feedCount, setFeedCount] = useState<number | null>(null);
+  const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -55,10 +83,15 @@ export function CaseDetailPage() {
     await run(() => updateCase(caseId, fields));
   }
 
+  function handleAdded(kind: MaterialKind) {
+    refresh();
+    setTab(kind === "feed" ? "feeds" : "sources");
+  }
+
   if (loadError) {
     const notFound = loadError instanceof ApiError && [404, 422].includes(loadError.status);
     return (
-      <section>
+      <section className="empty">
         {notFound ? (
           <p className="error" role="alert">
             This case does not exist.
@@ -73,18 +106,49 @@ export function CaseDetailPage() {
   if (!kase) return <p className="muted">Loading…</p>;
 
   const archived = kase.status === "archived";
+  const tabs: { id: Tab; label: string; count: number | null }[] = [
+    { id: "sources", label: "Sources", count: sourceCount },
+    { id: "feeds", label: "Feeds", count: feedCount },
+  ];
 
   return (
-    <section>
-      <p>
-        <Link to="/">← Cases</Link>
+    <section className="case-page">
+      <Breadcrumbs items={[{ label: "Cases", to: "/" }, { label: kase.title }]} />
+      <header className="page-head">
+        <div className="page-head__title">
+          <h2>{kase.title}</h2>
+          <span className={archived ? "badge badge--neutral" : "badge badge--ok"}>
+            {archived ? "Archived" : "Active"}
+          </span>
+        </div>
+        {!editing && (
+          <div className="actions">
+            {!archived && (
+              <button type="button" className="secondary" onClick={() => setEditing(true)} disabled={busy}>
+                Edit
+              </button>
+            )}
+            {archived ? (
+              <button type="button" onClick={() => run(() => reopenCase(kase.id))} disabled={busy}>
+                Reopen
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => run(() => archiveCase(kase.id))}
+                disabled={busy}
+              >
+                Archive
+              </button>
+            )}
+          </div>
+        )}
+      </header>
+      <p className="meta" title={`Created ${formatDateTime(kase.created_at)}`}>
+        Updated {formatRelative(kase.updated_at)}
+        {kase.archived_at && `, archived ${formatRelative(kase.archived_at)}`}
       </p>
-      <div className="page-header">
-        <h2>{kase.title}</h2>
-        <span className={archived ? "badge badge--archived" : "badge"}>
-          {archived ? "Archived" : "Active"}
-        </span>
-      </div>
 
       {archived && (
         <p className="notice">This case is archived and read-only. Reopen it to make changes.</p>
@@ -101,44 +165,46 @@ export function CaseDetailPage() {
           />
         </div>
       ) : (
-        <dl className="fields">
-          <Field label="Objective" value={kase.objective} />
-          <Field label="Scope" value={kase.scope} />
-          <Field label="Description" value={kase.description} />
-        </dl>
+        <CaseBrief kase={kase} onEdit={archived ? undefined : () => setEditing(true)} />
       )}
 
-      <p className="meta">
-        Created {formatDateTime(kase.created_at)} · Updated {formatDateTime(kase.updated_at)}
-        {kase.archived_at && <> · Archived {formatDateTime(kase.archived_at)}</>}
-      </p>
+      {!archived && <AddMaterial caseId={kase.id} onAdded={handleAdded} />}
 
-      {!editing && (
-        <div className="actions">
-          {!archived && (
-            <button type="button" onClick={() => setEditing(true)} disabled={busy}>
-              Edit
-            </button>
-          )}
-          {archived ? (
-            <button type="button" onClick={() => run(() => reopenCase(kase.id))} disabled={busy}>
-              Reopen
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => run(() => archiveCase(kase.id))}
-              disabled={busy}
-            >
-              Archive
-            </button>
-          )}
-        </div>
-      )}
-
-      <SourcesSection caseId={kase.id} archived={archived} refreshKey={sourcesRefresh} />
-      <FeedsSection caseId={kase.id} archived={archived} onSourcesChanged={refreshSources} />
+      <div className="tabs" role="tablist" aria-label="Case material">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`panel-${t.id}`}
+            className={tab === t.id ? "tab tab--selected" : "tab"}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+            {t.count !== null && <> <span className="tab__count">{t.count}</span></>}
+          </button>
+        ))}
+      </div>
+      {/* Both panels stay mounted so their counts and polling keep working. */}
+      <div role="tabpanel" id="panel-sources" aria-labelledby="tab-sources" hidden={tab !== "sources"}>
+        <SourcesSection
+          caseId={kase.id}
+          archived={archived}
+          refreshKey={refreshKey}
+          onCount={setSourceCount}
+        />
+      </div>
+      <div role="tabpanel" id="panel-feeds" aria-labelledby="tab-feeds" hidden={tab !== "feeds"}>
+        <FeedsSection
+          caseId={kase.id}
+          archived={archived}
+          refreshKey={refreshKey}
+          onSourcesChanged={refresh}
+          onCount={setFeedCount}
+        />
+      </div>
     </section>
   );
 }

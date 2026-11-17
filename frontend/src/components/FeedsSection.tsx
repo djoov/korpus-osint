@@ -1,19 +1,10 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import {
-  FEED_MAX_ENTRIES_PER_POLL,
-  type Feed,
-  type FeedList,
-  feedLabel,
-  isPolling,
-  listFeeds,
-  pollFeed,
-  registerFeed,
-} from "../api/feeds";
+import { type Feed, type FeedList, feedLabel, isPolling, listFeeds, pollFeed } from "../api/feeds";
 import { POLL_MS } from "../api/sources";
-import { formatDateTime } from "../format";
-import { urlRejection } from "./AddUrlForm";
+import { formatDateTime, formatRelative, plural } from "../format";
 import { ErrorMessage } from "./ErrorMessage";
+import { ProblemNote } from "./ProblemNote";
 
 function FeedBadge({ feed }: { feed: Feed }) {
   if (isPolling(feed)) return <span className="badge badge--busy">Polling</span>;
@@ -28,75 +19,24 @@ function lastResult(feed: Feed): string | null {
   return feed.last_seen_items === null ? added : `${added} from ${feed.last_seen_items} entries`;
 }
 
-function AddFeedForm({ caseId, onAdded }: { caseId: string; onAdded: () => void }) {
-  const [url, setUrl] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [duplicate, setDuplicate] = useState<Feed | null>(null);
-
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!url.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    setDuplicate(null);
-    try {
-      const result = await registerFeed(caseId, url.trim());
-      if (result.duplicate) setDuplicate(result.feed);
-      else setUrl("");
-      onAdded();
-    } catch (e) {
-      setError(urlRejection(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form className="add-url" onSubmit={handleSubmit}>
-      <label htmlFor="add-feed-input">Add an RSS or Atom feed</label>
-      <div className="add-url__row">
-        <input
-          id="add-feed-input"
-          type="url"
-          inputMode="url"
-          placeholder="https://…/feed.xml"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          maxLength={2048}
-          required
-        />
-        <button type="submit" disabled={busy || !url.trim()}>
-          {busy ? "Adding…" : "Add feed"}
-        </button>
-      </div>
-      <p className="hint">
-        Use the feed's own address, not the site's home page. Korpus reads the feed now and again
-        whenever you choose Poll now; there is no automatic schedule. Each poll adds up to{" "}
-        {FEED_MAX_ENTRIES_PER_POLL} of the newest articles as sources and fetches them.
-      </p>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {duplicate && (
-        <p className="notice" role="status">
-          This feed is already in the case: {feedLabel(duplicate)}
-        </p>
-      )}
-    </form>
-  );
-}
-
 interface Props {
   caseId: string;
   archived: boolean;
+  /** Changes when a feed was added elsewhere on the page. */
+  refreshKey?: number;
   /** Called when a poll finishes, because it may have added sources. */
   onSourcesChanged: () => void;
+  /** Reports the number of feeds, for the tab label. */
+  onCount?: (total: number) => void;
 }
 
-export function FeedsSection({ caseId, archived, onSourcesChanged }: Props) {
+export function FeedsSection({
+  caseId,
+  archived,
+  refreshKey = 0,
+  onSourcesChanged,
+  onCount,
+}: Props) {
   const [data, setData] = useState<FeedList | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [actionError, setActionError] = useState<unknown>(null);
@@ -122,7 +62,11 @@ export function FeedsSection({ caseId, archived, onSourcesChanged }: Props) {
       },
     );
     return () => controller.abort();
-  }, [caseId, version]);
+  }, [caseId, version, refreshKey]);
+
+  useEffect(() => {
+    if (data) onCount?.(data.items.length);
+  }, [data, onCount]);
 
   // A poll that just finished may have added sources: tell the sources list.
   useEffect(() => {
@@ -154,34 +98,48 @@ export function FeedsSection({ caseId, archived, onSourcesChanged }: Props) {
   }
 
   return (
-    <section className="feeds" aria-labelledby="feeds-heading">
-      <h3 id="feeds-heading">Feeds</h3>
-      {!archived && <AddFeedForm caseId={caseId} onAdded={reload} />}
+    <div className="feeds">
       <ErrorMessage error={error} />
       <ErrorMessage error={actionError} />
       {!data && !error && <p className="muted">Loading feeds…</p>}
       {data && data.items.length === 0 && (
-        <p className="muted">{archived ? "This case has no feeds." : "No feeds yet."}</p>
+        <div className="empty">
+          <p>
+            {archived
+              ? "This case has no feeds."
+              : "No feeds yet. Choose Feed under Add material to follow a site's RSS or Atom feed."}
+          </p>
+        </div>
       )}
       {data && data.items.length > 0 && (
-        <ul className="source-list">
+        <ul className="feed-rows">
           {data.items.map((feed) => {
             const result = lastResult(feed);
             return (
-              <li key={feed.id}>
-                <strong className="feed-title">{feedLabel(feed)}</strong>
-                {feed.title && <div className="muted feed-url">{feed.submitted_url}</div>}
-                <div className="source-list__meta">
-                  <FeedBadge feed={feed} />
-                  {feed.last_polled_at && (
-                    <span className="meta">Last polled {formatDateTime(feed.last_polled_at)}</span>
+              <li key={feed.id} className="feed-row">
+                <div className="feed-row__main">
+                  <strong className="feed-row__title">{feedLabel(feed)}</strong>
+                  {feed.title && <div className="feed-row__url">{feed.submitted_url}</div>}
+                  <div className="source-row__meta">
+                    <span>{plural(feed.source_count, "source")} in this case</span>
+                    {feed.last_polled_at && (
+                      <span title={formatDateTime(feed.last_polled_at)}>
+                        Polled {formatRelative(feed.last_polled_at)}
+                      </span>
+                    )}
+                    {result && <span>Last poll: {result}</span>}
+                  </div>
+                  {feed.error_code && (
+                    <ProblemNote
+                      code={feed.error_code}
+                      detail={feed.error_detail}
+                      lead={feed.status === "failed" ? "Last poll failed" : "Retrying after an error"}
+                      tone={feed.status === "failed" ? "bad" : "warn"}
+                    />
                   )}
-                  {result && <span className="meta">{result}</span>}
-                  <span className="meta">
-                    {feed.source_count === 1
-                      ? "1 source in this case"
-                      : `${feed.source_count} sources in this case`}
-                  </span>
+                </div>
+                <div className="feed-row__side">
+                  <FeedBadge feed={feed} />
                   {!archived && (
                     <button
                       type="button"
@@ -193,18 +151,11 @@ export function FeedsSection({ caseId, archived, onSourcesChanged }: Props) {
                     </button>
                   )}
                 </div>
-                {feed.error_code && (
-                  <p className="error">
-                    {feed.status === "failed" ? "Last poll failed" : "Retrying after an error"}:{" "}
-                    {feed.error_code}
-                    {feed.error_detail ? `: ${feed.error_detail}` : ""}
-                  </p>
-                )}
               </li>
             );
           })}
         </ul>
       )}
-    </section>
+    </div>
   );
 }

@@ -55,14 +55,14 @@ export function AddUrlForm({ caseId, onSubmitted }: Props) {
   }
 
   return (
-    <form className="add-url" onSubmit={handleSubmit}>
+    <form className="intake-form" onSubmit={handleSubmit}>
       <label htmlFor="add-url-input">Add a public web page</label>
-      <div className="add-url__row">
+      <div className="intake-form__row">
         <input
           id="add-url-input"
           type="url"
           inputMode="url"
-          placeholder="https://…"
+          placeholder="https://example.org/article"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           maxLength={2048}
@@ -73,7 +73,8 @@ export function AddUrlForm({ caseId, onSubmitted }: Props) {
         </button>
       </div>
       <p className="hint">
-        Korpus fetches the page in the background, respects robots.txt, and keeps the original.
+        Korpus collects the page in the background, keeps the original, and respects the site's
+        robots.txt.
       </p>
       {error && (
         <p className="error" role="alert">

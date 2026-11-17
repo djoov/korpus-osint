@@ -3,8 +3,8 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SourceDetail, SourceSummary } from "../api/sources";
-import { SourcesSection } from "../components/SourcesSection";
 import { json, mockFetch } from "../test/fetchMock";
+import { CaseMaterial } from "../test/harness";
 import { SourceDetailPage } from "./SourceDetailPage";
 
 const caseId = "11111111-1111-4111-8111-111111111111";
@@ -47,11 +47,7 @@ const detail: SourceDetail = {
 const page = (items: SourceSummary[]) => ({ items, total: items.length, limit: 200, offset: 0 });
 
 function renderSection(archived = false) {
-  return render(
-    <MemoryRouter>
-      <SourcesSection caseId={caseId} archived={archived} />
-    </MemoryRouter>,
-  );
+  return render(<CaseMaterial caseId={caseId} list="sources" archived={archived} />);
 }
 
 afterEach(() => {
@@ -145,9 +141,9 @@ describe("live status", () => {
     });
     renderSection();
 
-    expect(await screen.findByText("Pending")).toBeTruthy();
+    expect(await screen.findByText("Waiting to collect")).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(2100));
-    expect(await screen.findByText("Captured")).toBeTruthy();
+    expect(await screen.findByText("Collected")).toBeTruthy();
 
     const settled = listCalls;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
@@ -187,7 +183,10 @@ describe("retry and fetch again", () => {
     renderDetail();
 
     expect(await screen.findByRole("button", { name: "Fetch again" })).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toBe("Last fetch failed: http_410: Gone");
+    const problem = screen.getByRole("alert");
+    expect(problem.textContent).toContain("Last fetch failed: The page was not found (HTTP 410)");
+    expect(problem.textContent).toContain("Gone");
+    expect(problem.textContent).toContain("http_410");
   });
 
   it("shows no fetch actions for uploads", async () => {

@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router";
 import { type CaseList, type CaseStatus, createCase, listCases } from "../api/cases";
 import { CaseForm } from "../components/CaseForm";
 import { ErrorMessage } from "../components/ErrorMessage";
-import { formatDateTime } from "../format";
+import { formatDateTime, formatRelative } from "../format";
 
 export function CasesPage() {
   const navigate = useNavigate();
@@ -36,14 +36,16 @@ export function CasesPage() {
 
   return (
     <section>
-      <div className="page-header">
-        <h2>Cases</h2>
+      <header className="page-head">
+        <div className="page-head__title">
+          <h2>Cases</h2>
+        </div>
         {!creating && (
           <button type="button" onClick={() => setCreating(true)}>
             New case
           </button>
         )}
-      </div>
+      </header>
 
       {creating && (
         <div className="panel">
@@ -78,17 +80,25 @@ export function CasesPage() {
       <ErrorMessage error={loadError} />
       {!data && !loadError && <p className="muted">Loading…</p>}
       {data && data.items.length === 0 && (
-        <p className="muted">
-          {status === "active" ? "No active cases. Create one to start." : "No archived cases."}
-        </p>
+        <div className="empty">
+          <p>
+            {status === "active"
+              ? "No active cases. Create one to start: give it a title, then add web pages, documents, or feeds to it."
+              : "No archived cases."}
+          </p>
+        </div>
       )}
       {data && data.items.length > 0 && (
         <ul className="case-list">
           {data.items.map((c) => (
-            <li key={c.id}>
-              <Link to={`/cases/${c.id}`}>{c.title}</Link>
-              {c.objective && <p className="muted">{c.objective}</p>}
-              <p className="meta">Updated {formatDateTime(c.updated_at)}</p>
+            <li key={c.id} className="case-row">
+              <Link to={`/cases/${c.id}`} className="case-row__title">
+                {c.title}
+              </Link>
+              {c.objective && <p className="case-row__objective">{c.objective}</p>}
+              <p className="meta" title={formatDateTime(c.updated_at)}>
+                Updated {formatRelative(c.updated_at)}
+              </p>
             </li>
           ))}
         </ul>

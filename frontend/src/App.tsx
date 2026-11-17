@@ -6,26 +6,35 @@ import { CaseDetailPage } from "./pages/CaseDetailPage";
 import { CasesPage } from "./pages/CasesPage";
 import { SourceDetailPage } from "./pages/SourceDetailPage";
 
-function StatusLine({ status }: { status: BackendStatus }) {
-  switch (status.state) {
-    case "checking":
-      return <span className="status status--checking">Checking backend…</span>;
-    case "online":
-      return (
-        <span className="status status--online">
-          Backend online ({status.health.service} {status.health.version})
-        </span>
-      );
-    case "offline":
-      return <span className="status status--offline">Backend unreachable: {status.reason}</span>;
-  }
+function BackendIndicator({ status, onRecheck }: { status: BackendStatus; onRecheck: () => void }) {
+  const label =
+    status.state === "checking"
+      ? "Checking backend…"
+      : status.state === "online"
+        ? "Backend online"
+        : `Backend unreachable: ${status.reason}`;
+  const title =
+    status.state === "online" ? `${status.health.service} ${status.health.version}` : undefined;
+  return (
+    <div className={`backend backend--${status.state}`} role="status" title={title}>
+      <span className="backend__dot" aria-hidden="true" />
+      <span>{label}</span>
+      {status.state === "offline" && (
+        <button type="button" className="quiet" onClick={onRecheck}>
+          Recheck
+        </button>
+      )}
+    </div>
+  );
 }
 
 function NotFound() {
   return (
-    <section>
-      <p>Page not found.</p>
-      <Link to="/">Back to cases</Link>
+    <section className="empty">
+      <h2>Page not found</h2>
+      <p>
+        <Link to="/">Go to your cases</Link>
+      </p>
     </section>
   );
 }
@@ -48,11 +57,12 @@ export default function App() {
 
   return (
     <div className="shell">
-      <header className="shell__header">
-        <h1>
-          <Link to="/">Korpus</Link>
-        </h1>
-        <p>Investigative intelligence workspace</p>
+      <header className="topbar">
+        <Link to="/" className="brand">
+          Korpus
+        </Link>
+        <span className="brand__tagline">Investigation workspace</span>
+        <BackendIndicator status={status} onRecheck={() => refresh()} />
       </header>
       <main className="shell__main">
         <Routes>
@@ -62,12 +72,6 @@ export default function App() {
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
-      <footer className="shell__footer">
-        <StatusLine status={status} />
-        <button type="button" className="secondary" onClick={() => refresh()}>
-          Recheck
-        </button>
-      </footer>
     </div>
   );
 }

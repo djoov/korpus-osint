@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
 
@@ -85,11 +85,12 @@ describe("SourcesSection", () => {
 
     const link = await screen.findByRole("link", { name: "Budget report 2025" });
     expect(link.getAttribute("href")).toBe(`/cases/${caseId}/sources/${sourceId}`);
-    expect(screen.getByText("Captured")).toBeTruthy();
-    expect(screen.getByText("Text extracted")).toBeTruthy();
+    expect(screen.getByText("Text ready", { selector: ".badge" })).toBeTruthy();
+    expect(screen.getByText("Example News")).toBeTruthy();
+    expect(screen.getByText("example.org")).toBeTruthy();
   });
 
-  it("falls back to file name and shows the error code", async () => {
+  it("falls back to file name and explains the error", async () => {
     mockFetch(() =>
       json({
         items: [
@@ -108,7 +109,8 @@ describe("SourcesSection", () => {
     );
 
     expect(await screen.findByRole("link", { name: "scan.pdf" })).toBeTruthy();
-    expect(screen.getByText("Error: too_large")).toBeTruthy();
+    expect(screen.getByText("The file is larger than the limit")).toBeTruthy();
+    expect(screen.getByText("Collection failed")).toBeTruthy();
   });
 
   it("shows an empty state", async () => {
@@ -137,7 +139,7 @@ describe("SourceDetailPage", () => {
     expect(screen.getByText("pypdf/7.0.1")).toBeTruthy();
   });
 
-  it("loads extracted text on demand as plain text with page markers", async () => {
+  it("shows the extracted text as plain text with page markers", async () => {
     const calls = mockFetch((call) =>
       call.url.endsWith("/text")
         ? json({
@@ -150,12 +152,10 @@ describe("SourceDetailPage", () => {
     );
     renderDetail();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Show extracted text" }));
-
     expect(await screen.findByText("Page 2")).toBeTruthy();
     expect(screen.getByText("First page <script>x</script>")).toBeTruthy(); // shown, not executed
-    expect(document.querySelector(".text-viewer script")).toBeNull();
-    expect(calls.at(-1)?.url).toBe(`/api/documents/${doc.id}/text`);
+    expect(document.querySelector(".reader script")).toBeNull();
+    expect(calls.some((c) => c.url === `/api/documents/${doc.id}/text`)).toBe(true);
   });
 
   it("flags a missing original file and a failed job", async () => {
@@ -185,8 +185,11 @@ describe("SourceDetailPage", () => {
     renderDetail();
 
     expect(await screen.findByText("Original file missing")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toBe("timeout: No response");
-    expect(screen.getByText(/attempt 3 of 3/)).toBeTruthy();
+    const problem = screen.getByRole("alert");
+    expect(problem.textContent).toContain("The site took too long to answer");
+    expect(problem.textContent).toContain("No response");
+    expect(screen.getByText(/Attempt 3 of 3/)).toBeTruthy();
+    expect(screen.getByText("Fetching the page")).toBeTruthy();
   });
 
   it("reports an unknown source", async () => {

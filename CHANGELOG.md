@@ -4,6 +4,13 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Changed — web interface usability
+- Case page: one "Add material" panel (web page, file with drag and drop, feed) instead of three stacked forms; sources and feeds as tabs with counts; case objective, scope, and description shown only when set, with a prompt to add them.
+- Sources list: search by title, publisher, or address; status filters with counts (text ready, in progress, needs attention); one combined status per source; failures in plain language; relative times with the exact time on hover.
+- Source page: the extracted text is shown directly as a reading sheet with find-in-text (highlighted matches, previous/next, Enter), next to a source record (provenance, latest processing, captures to switch between, technical details folded away); breadcrumb with the case name; "Open original" link (http(s) only, `noopener noreferrer`).
+- Error codes from collection and parsing are named in plain language with what to do; job kinds are named by what they do.
+- New visual design: case-file palette with light and dark modes, system fonts only (no font requests leave the machine), visible keyboard focus, layouts checked at 390 px and 1280 px wide.
+
 ### Added — Phase 3, Milestone 3A (chunking and embedding foundation)
 - Migration `0005`: `vector` extension, tables `chunk` and `chunk_embedding` (`vector(1024)`, cosine distance, no approximate index), job kind `index_document`.
 - Chunker (`paragraph/1 target=1600 max=2400 overlap=300`): verbatim slices, PDF pages as hard boundaries, strongest-boundary packing, whole-sentence overlap, and splitting of over-long chunks.

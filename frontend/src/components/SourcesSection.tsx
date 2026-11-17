@@ -1,24 +1,35 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useState } from "react";
 import { Link } from "react-router";
 
 import { POLL_MS, type SourceList, isInProgress, listSources, sourceLabel } from "../api/sources";
-import { formatDateTime } from "../format";
-import { AddUrlForm } from "./AddUrlForm";
+import { formatDateTime, formatRelative, hostOf, plural } from "../format";
+import { describeProblem } from "../problems";
+import { type StateGroup, originTag, sourceState } from "../sourceState";
 import { ErrorMessage } from "./ErrorMessage";
-import { ParseStatusBadge, SourceStatusBadge } from "./StatusBadge";
-import { UploadForm } from "./UploadForm";
+import { Badge } from "./StatusBadge";
+
+const GROUPS: { group: StateGroup; label: string }[] = [
+  { group: "ready", label: "Text ready" },
+  { group: "working", label: "In progress" },
+  { group: "attention", label: "Needs attention" },
+];
 
 interface Props {
   caseId: string;
   archived: boolean;
-  /** Changes when something else (a feed poll) may have added sources. */
+  /** Changes when something else (an upload, a feed poll) may have added sources. */
   refreshKey?: number;
+  /** Reports the number of sources, for the tab label. */
+  onCount?: (total: number) => void;
 }
 
-export function SourcesSection({ caseId, archived, refreshKey = 0 }: Props) {
+export function SourcesSection({ caseId, archived, refreshKey = 0, onCount }: Props) {
   const [data, setData] = useState<SourceList | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [version, setVersion] = useState(0);
+  const [query, setQuery] = useState("");
+  const [group, setGroup] = useState<StateGroup | "all">("all");
+  const deferredQuery = useDeferredValue(query);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
@@ -40,6 +51,10 @@ export function SourcesSection({ caseId, archived, refreshKey = 0 }: Props) {
     return () => controller.abort();
   }, [caseId, version, refreshKey]);
 
+  useEffect(() => {
+    if (data) onCount?.(data.total);
+  }, [data, onCount]);
+
   const busy = data?.items.some((s) => isInProgress(s)) ?? false;
   useEffect(() => {
     if (!busy) return;
@@ -47,43 +62,103 @@ export function SourcesSection({ caseId, archived, refreshKey = 0 }: Props) {
     return () => clearTimeout(timer);
   }, [busy, data, reload]);
 
-  return (
-    <section className="sources" aria-labelledby="sources-heading">
-      <h3 id="sources-heading">Sources</h3>
-      {!archived && (
-        <>
-          <AddUrlForm caseId={caseId} onSubmitted={reload} />
-          <UploadForm caseId={caseId} onSubmitted={reload} />
-        </>
-      )}
-      <ErrorMessage error={error} />
-      {!data && !error && <p className="muted">Loading sources…</p>}
-      {data && data.items.length === 0 && (
-        <p className="muted">
-          {archived ? "This case has no sources." : "No sources yet. Add a URL, upload a document, or add a feed to start."}
+  if (error && !data) return <ErrorMessage error={error} />;
+  if (!data) return <p className="muted">Loading sources…</p>;
+  if (data.items.length === 0) {
+    return (
+      <div className="empty">
+        <p>
+          {archived
+            ? "This case has no sources."
+            : "No sources yet. Add a web page, upload a document, or add a feed above to start."}
         </p>
-      )}
-      {data && data.items.length > 0 && (
-        <ul className="source-list">
-          {data.items.map((s) => (
-            <li key={s.id}>
-              <Link to={`/cases/${caseId}/sources/${s.id}`}>{sourceLabel(s)}</Link>
-              <div className="source-list__meta">
-                <SourceStatusBadge status={s.status} />
-                {s.latest_parse_status && <ParseStatusBadge status={s.latest_parse_status} />}
-                {s.source_name && <span className="muted">{s.source_name}</span>}
-                <span className="meta">Added {formatDateTime(s.created_at)}</span>
-              </div>
-              {s.error_code && <p className="error">Error: {s.error_code}</p>}
-            </li>
+      </div>
+    );
+  }
+
+  const counts = { ready: 0, working: 0, attention: 0 };
+  const rows = data.items.map((s) => {
+    const state = sourceState(s);
+    counts[state.group] += 1;
+    return { source: s, state };
+  });
+  const needle = deferredQuery.trim().toLowerCase();
+  const visible = rows.filter(({ source: s, state }) => {
+    if (group !== "all" && state.group !== group) return false;
+    if (!needle) return true;
+    return [s.title, s.source_name, s.submitted_url, s.original_filename].some((field) =>
+      field?.toLowerCase().includes(needle),
+    );
+  });
+
+  return (
+    <div className="sources">
+      <ErrorMessage error={error} />
+      <div className="toolbar">
+        <input
+          type="search"
+          className="toolbar__search"
+          placeholder="Search titles, publishers, addresses"
+          aria-label="Search sources"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="chips" role="group" aria-label="Filter by status">
+          <button type="button" aria-pressed={group === "all"} onClick={() => setGroup("all")}>
+            All <span className="chips__count">{data.items.length}</span>
+          </button>
+          {GROUPS.filter((g) => counts[g.group] > 0 || group === g.group).map((g) => (
+            <button
+              key={g.group}
+              type="button"
+              aria-pressed={group === g.group}
+              className={`chip--${g.group}`}
+              onClick={() => setGroup(g.group)}
+            >
+              {g.label} <span className="chips__count">{counts[g.group]}</span>
+            </button>
           ))}
+        </div>
+      </div>
+      {busy && <p className="live-note">Some sources are still being processed. This list updates by itself.</p>}
+
+      {visible.length === 0 ? (
+        <p className="muted">No sources match.</p>
+      ) : (
+        <ul className="source-rows">
+          {visible.map(({ source: s, state }) => {
+            const host = hostOf(s.submitted_url);
+            return (
+              <li key={s.id} className="source-row">
+                <span className="origin" title={`Added as ${originTag(s)}`}>
+                  {originTag(s)}
+                </span>
+                <div className="source-row__main">
+                  <Link to={`/cases/${caseId}/sources/${s.id}`} className="source-row__title">
+                    {sourceLabel(s)}
+                  </Link>
+                  <div className="source-row__meta">
+                    {s.source_name && <span>{s.source_name}</span>}
+                    {host && host !== s.source_name && <span>{host}</span>}
+                    <span title={formatDateTime(s.created_at)}>
+                      Added {formatRelative(s.created_at)}
+                    </span>
+                  </div>
+                  {s.error_code && (
+                    <p className="source-row__problem">{describeProblem(s.error_code).title}</p>
+                  )}
+                </div>
+                <Badge label={state.label} tone={state.tone} />
+              </li>
+            );
+          })}
         </ul>
       )}
-      {data && data.total > data.items.length && (
+      {data.total > data.items.length && (
         <p className="muted">
-          Showing {data.items.length} of {data.total} sources.
+          Showing the newest {data.items.length} of {plural(data.total, "source")}.
         </p>
       )}
-    </section>
+    </div>
   );
 }
