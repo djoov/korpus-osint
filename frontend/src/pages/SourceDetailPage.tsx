@@ -18,6 +18,7 @@ import {
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { ChunkViewer } from "../components/ChunkViewer";
 import { ErrorMessage } from "../components/ErrorMessage";
+import { PipelineTimeline } from "../components/PipelineTimeline";
 import { ProblemNote } from "../components/ProblemNote";
 import { Badge, JobStatusBadge, ParseStatusBadge } from "../components/StatusBadge";
 import { TextViewer } from "../components/TextViewer";
@@ -379,6 +380,7 @@ export function SourceDetailPage() {
         />
       )}
       <ErrorMessage error={actionError} />
+      <PipelineTimeline source={source} doc={doc} working={working} />
 
       <div className="source-layout">
         <div className="source-layout__main">

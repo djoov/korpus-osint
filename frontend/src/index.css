@@ -1683,3 +1683,41 @@ mark.passage-mark {
   padding-left: 10px;
   font-style: italic;
 }
+
+/* --- processing pipeline on the source page ---------------------------------------- */
+
+.pipeline {
+  margin: 4px 0 20px;
+  padding: 14px 18px 6px;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.pipeline > summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.pipeline .progress {
+  margin-top: 6px;
+  max-width: 360px;
+}
+
+.step--waiting .step__icon,
+.step--skipped .step__icon {
+  color: var(--ink-2);
+  background: none;
+  border: 1.5px dashed var(--rule-strong);
+}
+
+.step--waiting .step__label,
+.step--skipped .step__label {
+  color: var(--ink-2);
+}
+
+.step__link {
+  font-size: var(--step--1);
+  margin-top: 2px;
+}

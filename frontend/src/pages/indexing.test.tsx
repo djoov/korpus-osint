@@ -265,3 +265,84 @@ describe("Case page", () => {
     expect(screen.getByText(/http:\/\/127.0.0.1:11434/)).toBeTruthy();
   });
 });
+
+describe("Processing pipeline on the source page", () => {
+  const job = (fields: Partial<Job>): Job => ({
+    id: "j",
+    kind: "fetch_source",
+    document_id: null,
+    status: "succeeded",
+    attempts: 1,
+    max_attempts: 3,
+    next_attempt_at: "2026-11-11T09:59:00Z",
+    error_code: null,
+    error_detail: null,
+    created_at: "2026-11-11T09:59:00Z",
+    started_at: "2026-11-11T09:59:01Z",
+    finished_at: "2026-11-11T09:59:02.500Z",
+    ...fields,
+  });
+
+  it("shows every step behind the scenes with its numbers and times", async () => {
+    const indexed = doc({
+      content_type: "application/pdf",
+      byte_size: 250_000,
+      page_count: 10,
+      text_char_count: 18_400,
+      parser: "pdfium",
+      chunk_count: 24,
+      chunker: "paragraph/1 target=1600 max=2400 overlap=300",
+      embedding_model: "bge-m3",
+    });
+    renderSource({
+      ...detail(indexed),
+      jobs: [
+        job({ id: "f" }),
+        job({ id: "p", kind: "parse_document", document_id: docId, started_at: "2026-11-11T10:00:00Z", finished_at: "2026-11-11T10:00:01.200Z" }),
+        job({ id: "i", kind: "index_document", document_id: docId, started_at: "2026-11-11T10:00:02Z", finished_at: "2026-11-11T10:00:16Z" }),
+      ],
+    });
+
+    const steps = within(await screen.findByRole("list", { name: "Processing steps" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(steps[0]).toContain("URL added");
+    expect(steps[1]).toContain("Downloaded from kabar.example.org");
+    expect(steps[1]).toContain("HTTP 200 · application/pdf");
+    expect(steps[1]).toContain("1.5 s");
+    expect(steps[2]).toContain("Extracted the text10 pages · 18,400 characters · with pdfium");
+    expect(steps[2]).toContain("1.2 s");
+    expect(steps[3]).toContain("Split into 24 chunks");
+    expect(steps[3]).toContain("about 1,600 characters each, split at paragraphs; 300 characters shared with the next");
+    expect(steps[4]).toContain("Embedded 24 chunks with bge-m3");
+    expect(steps[4]).toContain("14.0 s");
+    expect(steps[5]).toContain("Ready for questions");
+    expect(screen.getByRole("link", { name: "Ask about it" }).getAttribute("href")).toBe(`/cases/${caseId}?tab=ask`);
+    expect(screen.getByText(/how this source was processed · 16.7 s of work/)).toBeTruthy();
+  });
+
+  it("marks the running step and shows embedding progress", async () => {
+    const indexing = doc({ index_status: "indexing", chunk_count: 0, index_progress: { done: 9, total: 24 } });
+    renderSource({
+      ...detail(indexing),
+      jobs: [job({ id: "f" }), job({ id: "i", kind: "index_document", document_id: docId, status: "running", finished_at: null })],
+    });
+
+    const list = within(await screen.findByRole("list", { name: "Processing steps" }));
+    const items = list.getAllByRole("listitem");
+    expect(items[3]?.className).toContain("step--done");
+    expect(items[3]?.textContent).toContain("Split into 24 chunks");
+    expect(items[4]?.className).toContain("step--running");
+    expect(items[4]?.textContent).toContain("Turning chunks into vectors9 of 24 chunks");
+    expect(items[5]?.className).toContain("step--waiting");
+    expect(screen.getAllByRole("status").some((s) => s.textContent === "Turning chunks into vectors")).toBe(true);
+  });
+
+  it("stops at a scanned PDF and explains why", async () => {
+    renderSource({ ...detail(doc({ parse_status: "empty", index_status: "not_indexed", chunk_count: 0 })), jobs: [] });
+
+    const items = within(await screen.findByRole("list", { name: "Processing steps" })).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(items[2]?.textContent).toContain("No text foundA scanned PDF has no text layer; OCR is not supported yet.");
+  });
+});

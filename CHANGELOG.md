@@ -4,6 +4,10 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — processing timeline on the source page
+- "Behind the scenes: how this source was processed": every step from adding the source to "Ready for questions" (download or store, text extraction, chunking, embedding), with sizes, page and chunk counts, the chunker settings, the embedding model, a progress bar while embedding, and the time of each step (`RAG_DESIGN.md` §6).
+- `GET /api/sources/{id}` returns the source's jobs (`jobs`, oldest first, with `document_id`), and each capture's `chunker` and `embedding_model`.
+
 ### Added — cloud answering (ADR-0007, trial phase)
 - Free cloud models answer questions when an API key is set: Groq (`openai/gpt-oss-120b`), then Gemini (`gemini-flash-lite-latest`), then local Gemma 3 4B. Korpus chooses automatically: a provider that fails or hits its free quota hands the question to the next and rests for a while (`KORPUS_LLM_PROVIDERS`, `KORPUS_GROQ_*`, `KORPUS_GEMINI_*`, `KORPUS_CLOUD_*`). Without keys nothing changes.
 - With a key set, the question and the excerpts given to the model are sent to that provider (`.env.example`, ADR-0007).

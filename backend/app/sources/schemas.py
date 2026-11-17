@@ -17,6 +17,7 @@ class JobRead(BaseModel):
 
     id: uuid.UUID
     kind: str
+    document_id: uuid.UUID | None = None  # the capture a parse or index job works on
     status: Literal["queued", "running", "succeeded", "failed"]
     attempts: int
     max_attempts: int
@@ -58,6 +59,10 @@ class DocumentRead(BaseModel):
         "when an earlier capture with the same text is indexed instead."
     )
     chunk_count: int
+    chunker: str | None = Field(
+        default=None, description="How the text was split, e.g. `paragraph/1 target=1600 …`."
+    )
+    embedding_model: str | None = Field(default=None, description="Model of the chunk vectors.")
     index_progress: IndexProgressRead | None = Field(
         description="Chunks embedded so far while an indexing job runs."
     )
@@ -111,6 +116,11 @@ class SourceDetail(_SourceBase):
     last_attempt_at: datetime | None
     documents: list[DocumentRead]
     latest_job: JobRead | None
+    jobs: list[JobRead] = Field(
+        default_factory=list,
+        description="The source's jobs, oldest first (collect, parse, index): with their "
+        "timestamps they show each processing step and how long it took.",
+    )
 
 
 class SourceUrlIn(BaseModel):

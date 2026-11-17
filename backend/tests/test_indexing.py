@@ -405,8 +405,17 @@ def test_api_shows_index_state_chunks_and_retries(
 
     index_with_api(db_client)
 
-    [doc] = db_client.get(f"/api/sources/{document.source_id}").json()["documents"]
+    detail = db_client.get(f"/api/sources/{document.source_id}").json()
+    [doc] = detail["documents"]
     assert doc["index_status"] == "indexed" and doc["chunk_count"] > 1
+    assert (doc["chunker"], doc["embedding_model"]) == (CHUNKER_NAME, "bge-m3")
+    # Every job of the source, oldest first, with the capture it worked on and its times.
+    index_jobs = [j for j in detail["jobs"] if j["kind"] == "index_document"]
+    assert [(j["status"], j["document_id"]) for j in index_jobs] == [
+        ("succeeded", str(document.id))
+    ]
+    assert index_jobs[0]["started_at"] and index_jobs[0]["finished_at"]
+    assert detail["latest_job"]["id"] == detail["jobs"][-1]["id"]
     listed = db_client.get(f"/api/cases/{document.case_id}/sources").json()["items"][0]
     assert listed["index_status"] == "indexed"
 

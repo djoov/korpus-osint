@@ -12,7 +12,7 @@ from app.cases.service import get_case
 from app.core.errors import ApiError
 from app.jobs.models import IngestionJob
 from app.rag.indexing import IndexProgress
-from app.rag.models import Chunk
+from app.rag.models import Chunk, ChunkEmbedding
 from app.sources.models import Document, IndexStatus, Source
 from app.sources.schemas import (
     DocumentRead,
@@ -109,6 +109,10 @@ def _fields(obj: object, schema: type[BaseModel]) -> dict[str, Any]:
     return {name: getattr(obj, name) for name in schema.model_fields if hasattr(obj, name)}
 
 
+# Enough for every step of several captures and retries; the newest are kept.
+MAX_JOBS_SHOWN = 50
+
+
 def get_source_detail(
     session: Session,
     source_id: uuid.UUID,
@@ -123,37 +127,54 @@ def get_source_detail(
         .where(Document.source_id == source_id)
         .order_by(Document.captured_at.desc())
     ).all()
-    job = session.scalars(
+    jobs = session.scalars(
         select(IngestionJob)
         .where(IngestionJob.source_id == source_id)
-        .order_by(IngestionJob.created_at.desc())
-        .limit(1)
-    ).first()
+        .order_by(IngestionJob.created_at.desc(), IngestionJob.id)
+        .limit(MAX_JOBS_SHOWN)
+    ).all()
     chunk_counts: dict[uuid.UUID, int] = {}
+    methods: dict[uuid.UUID, tuple[str, str | None]] = {}
     if documents:
+        ids = [d.id for d in documents]
         rows = session.execute(
             select(Chunk.document_id, func.count())
-            .where(Chunk.document_id.in_([d.id for d in documents]))
+            .where(Chunk.document_id.in_(ids))
             .group_by(Chunk.document_id)
         )
         chunk_counts = {document_id: n for document_id, n in rows}
+        # Chunker and embedding model, read from each capture's first chunk.
+        firsts = session.execute(
+            select(Chunk.document_id, Chunk.chunker, ChunkEmbedding.model)
+            .outerjoin(ChunkEmbedding, ChunkEmbedding.chunk_id == Chunk.id)
+            .where(Chunk.document_id.in_(ids), Chunk.ordinal == 0)
+        )
+        methods = {document_id: (chunker, model) for document_id, chunker, model in firsts}
     return SourceDetail(
         **_fields(source, SourceDetail),
         documents=[
-            _document_read(d, blobs, chunk_counts.get(d.id, 0), progress) for d in documents
+            _document_read(d, blobs, chunk_counts.get(d.id, 0), progress, methods.get(d.id))
+            for d in documents
         ],
-        latest_job=JobRead.model_validate(job) if job else None,
+        latest_job=JobRead.model_validate(jobs[0]) if jobs else None,
+        jobs=[JobRead.model_validate(j) for j in reversed(jobs)],
     )
 
 
 def _document_read(
-    document: Document, blobs: BlobStore, chunk_count: int, progress: IndexProgress | None
+    document: Document,
+    blobs: BlobStore,
+    chunk_count: int,
+    progress: IndexProgress | None,
+    method: tuple[str, str | None] | None = None,
 ) -> DocumentRead:
     running = progress.get(document.id) if progress else None
     return DocumentRead(
         **_fields(document, DocumentRead),
         blob_available=blobs.exists(document.storage_key),
         chunk_count=chunk_count,
+        chunker=method[0] if method else None,
+        embedding_model=method[1] if method else None,
         index_progress=IndexProgressRead(done=running.done, total=running.total)
         if running
         else None,

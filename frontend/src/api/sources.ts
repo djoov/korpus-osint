@@ -42,6 +42,8 @@ export interface SourceList {
 export interface Job {
   id: string;
   kind: string;
+  /** The capture a parse or index job works on. */
+  document_id?: string | null;
   status: JobStatus;
   attempts: number;
   max_attempts: number;
@@ -72,6 +74,10 @@ export interface DocumentInfo {
   /** "code: detail"; "same_text: <document id>" when an earlier capture is indexed instead. */
   index_error: string | null;
   chunk_count: number;
+  /** How the text was split, e.g. "paragraph/1 target=1600 max=2400 overlap=300". */
+  chunker?: string | null;
+  /** Model of the chunk vectors, e.g. "bge-m3". */
+  embedding_model?: string | null;
   /** Chunks embedded so far while indexing runs. */
   index_progress: { done: number; total: number } | null;
   blob_available: boolean;
@@ -88,6 +94,8 @@ export interface SourceDetail extends SourceBase {
   last_attempt_at: string | null;
   documents: DocumentInfo[];
   latest_job: Job | null;
+  /** The source's jobs, oldest first: each processing step with its times. */
+  jobs?: Job[];
 }
 
 export interface DocumentText {
