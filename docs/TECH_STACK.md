@@ -49,7 +49,7 @@ Implemented in Phase 3 (`app/rag/ollama.py`, `RAG_DESIGN.md` §3): BGE-M3 throug
 Never send case content to a cloud provider without explicit configuration and clear disclosure.
 
 ## OSINT integration
-Use a common adapter contract for sources such as GDELT, RSS/Atom feeds, and Wikidata. Each adapter documents supported parameters, attribution, rate limits, and error handling.
+Use a common adapter contract for sources such as GDELT, RSS/Atom feeds, Wikidata, and selected OpenOSINT modules (Phase 5, after evaluation). Each adapter documents supported parameters, attribution, rate limits, and error handling.
 
 ## Document processing
 Start with PDF and TXT. Add DOCX/PPTX after the initial ingestion flow is reliable. Select and document parsing libraries during implementation.

@@ -126,6 +126,7 @@ Deliverables:
 - GDELT adapter after API behavior is validated.
 - RSS feed registry and adapter.
 - Wikidata lookup adapter.
+- OpenOSINT adapter (added 2026-11-17 at the project owner's request), after evaluation. OpenOSINT (MIT) is an AI agent whose modules wrap third-party services such as Shodan, Censys, and VirusTotal; its agent chooses tools through a cloud LLM, and a hosted API exists. Evaluate first: which modules exist, the service and API key behind each, their terms and rate limits, what each sends out, and whether it collects personal data. Integrate only the modules that fit the OSINT and privacy rules in `CLAUDE.md`, called directly as adapters through the common adapter contract. Its AI agent and its hosted API are not used unless approved as explicit cloud processing. The evaluation and the module list need approval before implementation.
 - Source registry and per-provider rate limits.
 - Collection logs and provenance.
 

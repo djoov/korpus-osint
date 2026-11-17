@@ -12,6 +12,7 @@ Deliver a usable case-centered investigation workspace that collects a small set
 - Add URL manually.
 - RSS ingestion from configured feeds.
 - Initial news discovery integration using GDELT, after API behavior is validated.
+- OpenOSINT modules as discovery adapters, after evaluation and approval (`IMPLEMENTATION_PLAN.md` Phase 5).
 - Capture title, URL, publication date when available, collection time, and retrieval status.
 
 ### Document processing

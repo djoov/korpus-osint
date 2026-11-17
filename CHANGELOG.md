@@ -4,6 +4,10 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Docs
+- Architecture infographic committed and referenced from `SYSTEM_ARCHITECTURE.md`, with the intended differences between the picture and the implementation.
+- OpenOSINT added to Phase 5 (after evaluation and approval), and to `MVP_SCOPE.md` and `TECH_STACK.md`.
+
 ### Added — Phase 4, Milestone 4B (investigation chat in the UI)
 - Ask tab on the case page: question box, history, and the answer with citation buttons; each opens its passage with source, page, capture date, and a link that highlights the passage in the source text (`?doc=&from=&to=`). All retrieved passages are listed with score and whether they were given and cited. Each insufficient-evidence reason is explained. `?tab=ask` opens the tab directly.
 - Relative window: only excerpts within 0.08 of the best score go to the model (`KORPUS_RETRIEVAL_RELATIVE_WINDOW`).
