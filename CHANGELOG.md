@@ -4,6 +4,17 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Changed — console layout (branch `ui-console`)
+- The web UI is a console: an icon rail (Korpus icon, overview, new case, system status, case list toggle, light/dark theme, connection dot), a case sidebar (search with Ctrl+K, active/archived, the open case highlighted, connection state at the bottom), and the workspace. Ctrl+B shows or hides the sidebar; on a narrow screen it is a drawer. Dark theme by default in the Korpus navy and orange; light theme on request, remembered in the browser.
+- Overview page: what Korpus does, the four-step flow (create a case, add sources, Korpus processes them, ask questions), and the cases as cards.
+- Case page: the tabs became a numbered workflow (1 Sources, 2 Feeds (optional), 3 Ask) with a "Next step" hint for an empty case or one without questions; "Add material" sits in the Sources and Feeds steps instead of above every tab.
+- System status page (`/system`): backend, database, search index (embedding model), and the answering models in the order they are tried, with what each needs when it is not ready.
+- The connection indicator now says "Database unreachable" when the API answers but cases cannot be loaded (it used to say "Backend online").
+- Korpus icon as favicon and logo (`frontend/public/korpus.png`, `favicon.png`).
+
+### Fixed
+- The "cloud" label's CSS class (`.tag`) also styled the source page's "Source record" panel and broke its layout; the label is now `.pill`.
+
 ### Added — processing timeline on the source page
 - "Behind the scenes: how this source was processed": every step from adding the source to "Ready for questions" (download or store, text extraction, chunking, embedding), with sizes, page and chunk counts, the chunker settings, the embedding model, a progress bar while embedding, and the time of each step (`RAG_DESIGN.md` §6).
 - `GET /api/sources/{id}` returns the source's jobs (`jobs`, oldest first, with `document_id`), and each capture's `chunker` and `embedding_model`.

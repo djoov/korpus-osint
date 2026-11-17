@@ -153,7 +153,7 @@ function StepList({ rows, label = "Steps" }: { rows: Row[]; label?: string }) {
           <span className="step__body">
             <span className="step__label">
               {row.label}
-              {row.cloud && <span className="tag tag--cloud">cloud</span>}
+              {row.cloud && <span className="pill pill--cloud">cloud</span>}
             </span>
             {row.detail && <span className="step__detail">{row.detail}</span>}
           </span>

@@ -10,11 +10,67 @@ import { Breadcrumbs } from "../components/Breadcrumbs";
 import { CaseForm } from "../components/CaseForm";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { FeedsSection } from "../components/FeedsSection";
+import { Icon, type IconName } from "../components/Icon";
+import { announceCasesChanged } from "../components/Shell";
 import { SourcesSection } from "../components/SourcesSection";
 import { formatDateTime, formatRelative } from "../format";
 import { describeProblem } from "../problems";
 
 type Tab = "sources" | "feeds" | "ask";
+
+/** The case's work in order: collect (sources, optionally feeds), then ask. */
+const STEPS: { id: Tab; label: string; hint: string; icon: IconName }[] = [
+  { id: "sources", label: "Sources", hint: "Add and process documents", icon: "file" },
+  { id: "feeds", label: "Feeds", hint: "Optional: follow RSS sites", icon: "rss" },
+  { id: "ask", label: "Ask", hint: "Question the evidence", icon: "chat" },
+];
+
+/** What to do next, from the counts the panels report. */
+function NextStep({
+  sources,
+  questions,
+  tab,
+  onGo,
+}: {
+  sources: number | null;
+  questions: number | null;
+  tab: Tab;
+  onGo: (tab: Tab) => void;
+}) {
+  if (sources === null || questions === null) return null;
+  if (sources === 0) {
+    return (
+      <div className="next-step" role="note">
+        <span className="next-step__label">Next step</span>
+        <p>
+          Add your first source below: paste a web address or upload a PDF. Korpus downloads it, extracts the
+          text and indexes it automatically.
+        </p>
+        {tab !== "sources" && (
+          <button type="button" onClick={() => onGo("sources")}>
+            Add a source
+          </button>
+        )}
+      </div>
+    );
+  }
+  if (questions === 0) {
+    return (
+      <div className="next-step" role="note">
+        <span className="next-step__label">Next step</span>
+        <p>
+          Your sources are processed in the background. Once one shows <b>Indexed</b>, ask a question about it.
+        </p>
+        {tab !== "ask" && (
+          <button type="button" onClick={() => onGo("ask")}>
+            Ask a question
+          </button>
+        )}
+      </div>
+    );
+  }
+  return null;
+}
 
 /** Shown only when documents cannot be indexed now; reading still works. */
 function IndexingPaused({ status }: { status: EmbeddingStatus | null }) {
@@ -105,6 +161,7 @@ export function CaseDetailPage() {
     try {
       setKase(await action());
       setEditing(false);
+      announceCasesChanged();
     } catch (error) {
       setActionError(error);
     } finally {
@@ -139,11 +196,7 @@ export function CaseDetailPage() {
   if (!kase) return <p className="muted">Loading…</p>;
 
   const archived = kase.status === "archived";
-  const tabs: { id: Tab; label: string; count: number | null }[] = [
-    { id: "sources", label: "Sources", count: sourceCount },
-    { id: "feeds", label: "Feeds", count: feedCount },
-    { id: "ask", label: "Ask", count: askCount },
-  ];
+  const counts: Record<Tab, number | null> = { sources: sourceCount, feeds: feedCount, ask: askCount };
 
   return (
     <section className="case-page">
@@ -203,27 +256,42 @@ export function CaseDetailPage() {
       )}
 
       {!archived && <IndexingPaused status={embedding} />}
-      {!archived && <AddMaterial caseId={kase.id} onAdded={handleAdded} />}
 
-      <div className="tabs" role="tablist" aria-label="Case material">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls={`panel-${t.id}`}
-            className={tab === t.id ? "tab tab--selected" : "tab"}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-            {t.count !== null && <> <span className="tab__count">{t.count}</span></>}
-          </button>
-        ))}
+      <div className="stepper" role="tablist" aria-label="Case workflow">
+        {STEPS.map((step, i) => {
+          const count = counts[step.id];
+          return (
+            <button
+              key={step.id}
+              type="button"
+              role="tab"
+              id={`tab-${step.id}`}
+              aria-selected={tab === step.id}
+              aria-controls={`panel-${step.id}`}
+              aria-label={count !== null ? `${step.label} ${count}` : step.label}
+              className={tab === step.id ? "stepper__tab stepper__tab--selected" : "stepper__tab"}
+              onClick={() => setTab(step.id)}
+            >
+              <span className="stepper__num">{i + 1}</span>
+              <span className="stepper__icon">
+                <Icon name={step.icon} size={18} />
+              </span>
+              <span className="stepper__text">
+                <span className="stepper__label">
+                  {step.label}
+                  {count !== null && <span className="tab__count">{count}</span>}
+                </span>
+                <span className="stepper__hint">{step.hint}</span>
+              </span>
+            </button>
+          );
+        })}
       </div>
-      {/* Both panels stay mounted so their counts and polling keep working. */}
+      {!archived && <NextStep sources={sourceCount} questions={askCount} tab={tab} onGo={setTab} />}
+
+      {/* Every panel stays mounted so their counts and polling keep working. */}
       <div role="tabpanel" id="panel-sources" aria-labelledby="tab-sources" hidden={tab !== "sources"}>
+        {!archived && <AddMaterial caseId={kase.id} onAdded={handleAdded} />}
         <SourcesSection
           caseId={kase.id}
           archived={archived}
@@ -235,6 +303,7 @@ export function CaseDetailPage() {
         <AskPanel caseId={kase.id} archived={archived} onCount={setAskCount} />
       </div>
       <div role="tabpanel" id="panel-feeds" aria-labelledby="tab-feeds" hidden={tab !== "feeds"}>
+        {!archived && <AddMaterial caseId={kase.id} initialKind="feed" onAdded={handleAdded} />}
         <FeedsSection
           caseId={kase.id}
           archived={archived}

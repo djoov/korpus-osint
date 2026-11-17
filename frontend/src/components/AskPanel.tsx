@@ -132,7 +132,7 @@ export function AskPanel({ caseId, archived, onCount }: Props) {
             id="question-input"
             rows={2}
             maxLength={QUESTION_MAX}
-            placeholder="For example: What did the audit find about the flood budget?"
+            placeholder="Ask in your own words, for example: Who is named as the victim, and what did they lose?"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={(e) => {
