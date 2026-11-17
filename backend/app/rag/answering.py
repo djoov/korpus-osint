@@ -7,8 +7,9 @@ Steps, with the inquiry's status visible to the UI between them:
    indexing waits (one model on the GPU at a time).
 4. Citations are checked: invalid ones are removed and counted; no valid citation means
    `insufficient_evidence` with the model's text kept as uncited output.
-A retried job starts again from step 1. Logs carry ids, timings, counts, and scores,
-never the question or the answer.
+While it runs, the steps, their counts, and the draft are kept in memory for the UI
+(`progress.py`). A retried job starts again from step 1. Logs carry ids, timings,
+counts, and scores, never the question or the answer.
 """
 
 import logging
@@ -26,6 +27,7 @@ from app.rag.embeddings import EmbeddingProvider, ModelError
 from app.rag.gate import ModelGate
 from app.rag.models import Inquiry, InquiryExcerpt, InquiryStatus, InsufficientReason
 from app.rag.ollama import OllamaGenerationProvider
+from app.rag.progress import AnswerProgress
 from app.rag.prompt import PROMPT_VERSION, SYSTEM, build_user_message, select_for_prompt
 from app.rag.retrieval import Excerpt, retrieve
 from app.rag.support import LEXICAL_MIN, claims, cosine, lexical_coverage, passage_sentences
@@ -56,8 +58,10 @@ class AnswerInquiryHandler:
         settings: AnswerSettings,
         *,
         clock: Callable[[], float] = time.monotonic,
+        progress: AnswerProgress | None = None,
     ) -> None:
         self._embeddings = embeddings
+        self._progress = progress or AnswerProgress()
         self._generation = generation
         self._gate = gate
         self._settings = settings
@@ -67,6 +71,14 @@ class AnswerInquiryHandler:
         inquiry = session.get(Inquiry, job.inquiry_id)
         if inquiry is None:
             raise JobError("inquiry_missing", "The question no longer exists.")
+        self._progress.start(inquiry.id)
+        try:
+            self._answer(session, inquiry)
+        finally:
+            self._progress.end(inquiry.id)
+
+    def _answer(self, session: Session, inquiry: Inquiry) -> None:
+        progress = self._progress
         started = self._clock()
         log = {"inquiry_id": str(inquiry.id), "case_id": str(inquiry.case_id)}
         settings = self._settings
@@ -84,6 +96,7 @@ class AnswerInquiryHandler:
         inquiry.embedding_model = self._embeddings.model
         session.commit()
 
+        progress.step(inquiry.id, "search")
         try:
             query = self._embeddings.embed(inquiry.question)
         except ModelError as error:
@@ -100,6 +113,12 @@ class AnswerInquiryHandler:
         excerpts = found.excerpts
         inquiry.mixed_digests = len(found.digests) > 1
         top = excerpts[0].score if excerpts else None
+        progress.count(
+            inquiry.id,
+            passages=len(excerpts),
+            sources=len({e.source_id for e in excerpts}),
+            **({"best": round(top, 4)} if top is not None else {}),
+        )
 
         if not excerpts or top is None or top < settings.min_score:
             self._store_excerpts(session, inquiry, excerpts, given=0, cited=frozenset())
@@ -139,12 +158,26 @@ class AnswerInquiryHandler:
         self._set_status(inquiry, InquiryStatus.GENERATING)
         session.commit()
 
+        # Until the first token the model is loading and reading the excerpts.
+        progress.step(inquiry.id, "read", passages=given)
+
+        writing = False
+
+        def on_text(text: str, tokens: int) -> None:
+            nonlocal writing
+            if not writing:
+                writing = True
+                progress.step(inquiry.id, "write")
+            progress.count(inquiry.id, tokens=tokens)
+            progress.draft(inquiry.id, text)
+
         with self._gate.generating():
             try:
                 generated = self._generation.generate(
                     SYSTEM,
                     build_user_message(inquiry.question, prompt_excerpts),
                     num_predict=settings.num_predict,
+                    on_text=on_text,
                 )
             except ModelError as error:
                 raise _job_error(error) from error
@@ -156,6 +189,7 @@ class AnswerInquiryHandler:
                 f"The prompt used {generated.prompt_tokens} of {self._generation.num_ctx} "
                 "context tokens; the model may not have seen all excerpts.",
             )
+        progress.step(inquiry.id, "check")
         checked = check_citations(generated.text, given)
         inquiry.prompt_tokens = generated.prompt_tokens
         inquiry.output_tokens = generated.output_tokens
@@ -165,6 +199,12 @@ class AnswerInquiryHandler:
         checks = self._check_support(checked.text, prompt_excerpts) if checked.cited else []
         inquiry.citation_checks = checks or None
         inquiry.unsupported_citations = sum(not c["supported"] for c in checks)
+        progress.count(
+            inquiry.id,
+            citations=len(checked.cited),
+            statements=len(checks),
+            supported=len(checks) - inquiry.unsupported_citations,
+        )
 
         # Valid citations but no sentence to check (cannot happen with one-word claims,
         # kept as a guard): the citations alone decide, as before the support check.

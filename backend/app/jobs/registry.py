@@ -14,6 +14,7 @@ from app.rag.embeddings import EmbeddingProvider
 from app.rag.gate import ModelGate
 from app.rag.indexing import IndexDocumentHandler, IndexProgress
 from app.rag.ollama import OllamaGenerationProvider
+from app.rag.progress import AnswerProgress
 from app.storage.blobs import BlobStore
 
 
@@ -39,6 +40,7 @@ def build_handlers(
     progress: IndexProgress,
     generation: OllamaGenerationProvider,
     gate: ModelGate,
+    answer_progress: AnswerProgress | None = None,
 ) -> Mapping[str, JobHandler]:
     # One fetcher for every kind, so the per-host politeness delay and the robots.txt
     # cache are shared between article fetches and feed polls.
@@ -60,5 +62,6 @@ def build_handlers(
                 support_min_score=settings.support_min_score,
                 num_predict=settings.llm_num_predict,
             ),
+            progress=answer_progress,
         ),
     }

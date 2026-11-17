@@ -14,15 +14,17 @@ otherwise silently truncates long input; one request per chunk gives its exact t
 count). Every response is checked: one vector, the configured dimension, finite numbers,
 a positive token count.
 
-Generation: `POST /api/chat` without streaming, with `num_ctx` always set (Ollama's
-default context is far below the model's and drops the start of a longer prompt
-silently). The caller checks the reported prompt size against it.
+Generation: `POST /api/chat`, streamed so the UI can show progress, with `num_ctx`
+always set (Ollama's default context is far below the model's and drops the start of a
+longer prompt silently). The caller checks the reported prompt size against it.
 """
 
 import json
 import logging
 import re
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -122,7 +124,24 @@ class OllamaClient:
             f"Model {self._model!r} is not installed. Run: ollama pull {self._model}",
         )
 
-    def _request(self, method: str, path: str, payload: Any, timeout_s: float) -> Any:
+    def _stream(
+        self, path: str, payload: Any, timeout_s: float, on_object: Callable[[Any], None]
+    ) -> None:
+        """One serialized streaming call: each line of the response is a JSON value."""
+        with self._lock:
+            self._request("POST", path, payload, timeout_s, on_object=on_object)
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: Any,
+        timeout_s: float,
+        *,
+        on_object: Callable[[Any], None] | None = None,
+    ) -> Any:
+        """The response as JSON, or with `on_object` each line of a streamed response is
+        parsed and passed on as it arrives (`timeout_s` then also bounds the whole call)."""
         if not self._allowed:
             raise ModelError(
                 "ollama_not_local",
@@ -140,8 +159,11 @@ class OllamaClient:
                 ) as client,
                 client.stream(method, path, json=payload) as response,
             ):
-                raw = _read_limited(response, self._invalid)
                 status = response.status_code
+                if status == 200 and on_object is not None:
+                    _read_lines(response, self._invalid, on_object, timeout_s)
+                    return None
+                raw = _read_limited(response, self._invalid)
         except httpx2.TimeoutException as exc:
             detail = f"Ollama did not answer within {timeout_s:g} s."
             raise ModelError("ollama_unavailable", detail, transient=True) from exc
@@ -275,9 +297,36 @@ class OllamaGenerationProvider(OllamaClient):
         )
 
     def generate(
-        self, system: str, user: str, *, num_predict: int, temperature: float = 0.1
+        self,
+        system: str,
+        user: str,
+        *,
+        num_predict: int,
+        temperature: float = 0.1,
+        on_text: Callable[[str, int], None] | None = None,
     ) -> Generation:
-        body = self._call(
+        """The model's answer. It is streamed: `on_text` receives the text so far and the
+        number of parts received (about one per token) as they arrive."""
+        parts: list[str] = []
+        last: dict[str, Any] = {}
+
+        def take(value: Any) -> None:
+            nonlocal last
+            if not isinstance(value, dict):
+                raise ModelError("generation_invalid", "The response is not a JSON object.")
+            if value.get("error"):
+                # An error after the stream started, e.g. the model runner stopped.
+                detail = f"Ollama stopped: {str(value['error'])[:300]}"
+                raise ModelError("ollama_unavailable", detail, transient=True)
+            message = value.get("message")
+            piece = message.get("content") if isinstance(message, dict) else None
+            if isinstance(piece, str):
+                parts.append(piece)
+                if piece and on_text is not None:
+                    on_text("".join(parts), len(parts))
+            last = value
+
+        self._stream(
             "/api/chat",
             {
                 "model": self._model,
@@ -285,7 +334,7 @@ class OllamaGenerationProvider(OllamaClient):
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
-                "stream": False,
+                "stream": True,
                 "options": {
                     "num_ctx": self.num_ctx,
                     "num_predict": num_predict,
@@ -293,11 +342,13 @@ class OllamaGenerationProvider(OllamaClient):
                 },
             },
             self._timeout_s,
+            take,
         )
-        message = body.get("message")
-        text = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(text, str):
+        if not parts:
             raise ModelError("generation_invalid", "The response has no answer text.")
+        text = "".join(parts)
+        # The last object (`done: true`) carries the counts and why the model stopped.
+        body = last
         prompt_tokens = _positive_int(body.get("prompt_eval_count"))
         if prompt_tokens is None:
             raise ModelError("generation_invalid", "The response has no prompt token count.")
@@ -308,6 +359,32 @@ class OllamaGenerationProvider(OllamaClient):
             output_tokens=output_tokens if isinstance(output_tokens, int) else 0,
             truncated=body.get("done_reason") == "length",
         )
+
+
+def _read_lines(
+    response: httpx2.Response,
+    invalid_code: str,
+    on_object: Callable[[Any], None],
+    timeout_s: float,
+) -> None:
+    """Newline-delimited JSON, with the same size limit as a whole response and a deadline
+    for the whole stream (the client's read timeout only bounds the wait for each part)."""
+    deadline = time.monotonic() + timeout_s
+    size = 0
+    for line in response.iter_lines():
+        size += len(line)
+        if size > MAX_RESPONSE_BYTES:
+            raise ModelError(invalid_code, "Ollama's response is unexpectedly large.")
+        if time.monotonic() > deadline:
+            detail = f"Ollama did not finish within {timeout_s:g} s."
+            raise ModelError("ollama_unavailable", detail, transient=True)
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+        except ValueError as exc:
+            raise ModelError(invalid_code, "Ollama's response is not JSON.") from exc
+        on_object(value)
 
 
 def _read_limited(response: httpx2.Response, invalid_code: str) -> bytes:

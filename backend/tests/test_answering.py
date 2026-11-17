@@ -23,6 +23,7 @@ from app.rag.gate import ModelGate
 from app.rag.indexing import IndexDocumentHandler, IndexProgress, enqueue_indexing
 from app.rag.models import EMBEDDING_DIMENSION, Inquiry, InquiryExcerpt
 from app.rag.ollama import Generation
+from app.rag.progress import AnswerProgress
 from app.rag.retrieval import retrieve
 from app.sources.models import Document, Source
 from tests.conftest import run_migrations
@@ -77,21 +78,40 @@ class FakeGeneration:
         self._gate = gate
         self.prompts: list[str] = []
         self.gate_busy: list[bool] = []
+        self.on_part: Callable[[], None] | None = None
 
     def describe(self) -> ModelInfo:
         return ModelInfo("gemma3:4b", "g" * 64, None, 131072, False, ("completion", "vision"))
 
-    def generate(self, system: str, user: str, *, num_predict: int) -> Generation:
+    def generate(
+        self,
+        system: str,
+        user: str,
+        *,
+        num_predict: int,
+        on_text: Callable[[str, int], None] | None = None,
+    ) -> Generation:
         self.prompts.append(user)
         if self._gate is not None:
             self.gate_busy.append(self._gate.busy)
         if self._error is not None:
             raise self._error
         text = self._reply(user) if callable(self._reply) else self._reply
+        if on_text is not None:  # streamed word by word, as Ollama streams tokens
+            words = text.split(" ")
+            for n in range(1, len(words) + 1):
+                on_text(" ".join(words[:n]), n)
+                if self.on_part is not None:
+                    self.on_part()
         return Generation(text, self._prompt_tokens, 20, False)
 
 
-def run_all(factory: sessionmaker[Session], generation: FakeGeneration, gate: ModelGate) -> int:
+def run_all(
+    factory: sessionmaker[Session],
+    generation: FakeGeneration,
+    gate: ModelGate,
+    progress: AnswerProgress | None = None,
+) -> int:
     embedder = KeywordEmbedder()
     worker = Worker(
         factory,
@@ -102,6 +122,7 @@ def run_all(factory: sessionmaker[Session], generation: FakeGeneration, gate: Mo
                 generation,
                 gate,
                 AnswerSettings(),  # type: ignore[arg-type]
+                progress=progress,
             ),
         },
         threads=0,
@@ -648,3 +669,96 @@ def test_a_one_word_answer_is_checked_and_shown(
     assert inquiry.status == "answered" and inquiry.answer == "Kecamatan [S1]"
     [check] = inquiry.citation_checks
     assert check["lexical"] == 1.0 and check["supported"] is True
+
+
+# --- progress while answering (RAG_DESIGN.md §13.1) -------------------------------------
+
+
+def test_progress_shows_each_step_and_the_draft_while_answering(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    run_all(session_factory, FakeGeneration(), ModelGate())  # index
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir?")
+    progress = AnswerProgress()
+    generation = FakeGeneration("Audit anggaran banjir menemukan selisih [S1].")
+    seen = []
+    generation.on_part = lambda: seen.append(progress.get(inquiry.id))
+
+    run_all(session_factory, generation, ModelGate(), progress)
+
+    first, *_, last = seen
+    assert first is not None and last is not None
+    assert [s.key for s in first.steps] == ["search", "read", "write"]
+    search, read, write = first.steps
+    assert not search.running and search.counts["passages"] >= 1
+    assert search.counts["sources"] == 1 and search.counts["best"] > 0.8
+    assert not read.running and read.counts == {"passages": 1}
+    assert write.running and write.counts == {"tokens": 1}
+    assert (first.draft, last.draft) == ("Audit", "Audit anggaran banjir menemukan selisih [S1].")
+    assert last.steps[-1].counts == {"tokens": 6}
+
+    final = progress.get(inquiry.id)  # kept until the worker commits the status
+    assert final is not None and final.steps[-1].key == "check"
+    assert not any(s.running for s in final.steps)
+    assert final.steps[-1].counts == {"citations": 1, "statements": 1, "supported": 1}
+    assert fresh(db_session, inquiry).status == "answered"
+
+
+def test_progress_below_the_floor_has_only_the_search(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    run_all(session_factory, FakeGeneration(), ModelGate())
+    inquiry = ask(db_session, flood.case_id, "Siapa juara piala dunia?")
+    progress = AnswerProgress()
+
+    run_all(session_factory, FakeGeneration(), ModelGate(), progress)
+
+    assert fresh(db_session, inquiry).insufficient_reason == "below_score_floor"
+    snapshot = progress.get(inquiry.id)
+    assert snapshot is not None and [s.key for s in snapshot.steps] == ["search"]
+    assert snapshot.draft is None
+
+
+def test_ended_progress_is_dropped_later() -> None:
+    now = [0.0]
+    progress = AnswerProgress(clock=lambda: now[0])
+    old, new = uuid.uuid4(), uuid.uuid4()
+    progress.start(old)
+    progress.step(old, "search", passages=3)
+    now[0] = 2.0
+    progress.end(old)
+    snapshot = progress.get(old)
+    assert snapshot is not None and snapshot.steps[0].elapsed_ms == 2000
+    now[0] = 30.0
+    progress.start(new)
+    assert progress.get(old) is not None  # a poll may still need it
+    now[0] = 100.0
+    progress.start(uuid.uuid4())
+    assert progress.get(old) is None and progress.get(new) is not None  # new has not ended
+
+
+def test_api_shows_progress_only_while_the_question_is_pending(
+    db_client: TestClient, db_session: Session
+) -> None:
+    case = make_case(db_session)
+    db_session.commit()
+    created = db_client.post(f"/api/cases/{case.id}/inquiries", json={"question": "Apa?"}).json()
+    assert created["progress"] is None
+    registry: AnswerProgress = db_client.app.state.answer_progress  # type: ignore[attr-defined]
+    inquiry_id = uuid.UUID(created["id"])
+    registry.start(inquiry_id)
+    registry.step(inquiry_id, "write", tokens=3)
+    registry.draft(inquiry_id, "Draf jawaban")
+
+    body = db_client.get(f"/api/inquiries/{created['id']}").json()
+    assert body["progress"]["draft"] == "Draf jawaban"
+    [step] = body["progress"]["steps"]
+    assert (step["key"], step["running"], step["counts"]) == ("write", True, {"tokens": 3})
+
+    inquiry = db_session.get(Inquiry, inquiry_id)
+    assert inquiry is not None
+    inquiry.status = "answered"
+    db_session.commit()
+    assert db_client.get(f"/api/inquiries/{created['id']}").json()["progress"] is None

@@ -10,15 +10,10 @@ import {
   passageLink,
 } from "../api/inquiries";
 import { formatDateTime, plural } from "../format";
+import { AnswerTrace, LiveSteps } from "./AnswerSteps";
 import { ProblemNote } from "./ProblemNote";
 
 const CITATION = /\[(S\d+(?:,\s*S\d+)*)\]/g;
-
-const PENDING_TEXT: Record<string, string> = {
-  queued: "Waiting for a free worker…",
-  retrieving: "Searching the case's sources…",
-  generating: "Writing the answer…",
-};
 
 const INSUFFICIENT_TEXT: Record<string, string> = {
   no_indexed_sources:
@@ -164,12 +159,7 @@ export function AnswerView({ inquiry }: { inquiry: Inquiry }) {
     <article className="answer" aria-label="Answer">
       <h4 className="answer__question">{inquiry.question}</h4>
 
-      {pending && (
-        <p className="live-note" role="status">
-          {PENDING_TEXT[inquiry.status]} {elapsed} s
-          {inquiry.status === "generating" && " (usually 20–90 s on this machine)"}
-        </p>
-      )}
+      {pending && <LiveSteps inquiry={inquiry} elapsed={elapsed} />}
       {pending && inquiry.error_code && (
         <ProblemNote code={inquiry.error_code} detail={inquiry.error_detail} lead="Retrying" tone="warn" />
       )}
@@ -238,6 +228,7 @@ export function AnswerView({ inquiry }: { inquiry: Inquiry }) {
       )}
 
       {chosen && <Passage caseId={inquiry.case_id} excerpt={chosen} />}
+      {!pending && inquiry.status !== "failed" && <AnswerTrace inquiry={inquiry} />}
       {!pending && <ExcerptList caseId={inquiry.case_id} excerpts={inquiry.excerpts} />}
     </article>
   );

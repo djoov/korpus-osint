@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  ANSWER_POLL_MS,
   type Inquiry,
   type InquiryList,
   type InquirySummary,
@@ -10,7 +11,6 @@ import {
   isPending,
   listInquiries,
 } from "../api/inquiries";
-import { POLL_MS } from "../api/sources";
 import { type GenerationStatus, getGenerationStatus } from "../api/system";
 import { formatDateTime, formatRelative } from "../format";
 import { describeProblem } from "../problems";
@@ -93,7 +93,7 @@ export function AskPanel({ caseId, archived, onCount }: Props) {
   const waiting = selected !== null && selected.id === selectedId && isPending(selected.status);
   useEffect(() => {
     if (!waiting) return;
-    const timer = setTimeout(() => setTick((t) => t + 1), POLL_MS);
+    const timer = setTimeout(() => setTick((t) => t + 1), ANSWER_POLL_MS);
     return () => clearTimeout(timer);
   }, [waiting, selected]);
 

@@ -48,6 +48,23 @@ export interface CitationCheck {
   supported: boolean;
 }
 
+export type ProgressStepKey = "search" | "read" | "write" | "check";
+
+/** One step of a running answer job. Counts per step: search (passages, sources, best),
+ * read (passages), write (tokens), check (citations, statements, supported). */
+export interface ProgressStep {
+  key: ProgressStepKey;
+  running: boolean;
+  elapsed_ms: number;
+  counts: Record<string, number>;
+}
+
+export interface AnswerProgress {
+  steps: ProgressStep[];
+  /** The model's text so far, before any check. Not an answer. */
+  draft: string | null;
+}
+
 export interface InquirySummary {
   id: string;
   case_id: string;
@@ -77,6 +94,8 @@ export interface Inquiry extends InquirySummary {
   error_code: string | null;
   error_detail: string | null;
   excerpts: Excerpt[];
+  /** What the answer job is doing; only while the question is pending. */
+  progress?: AnswerProgress | null;
 }
 
 export interface InquiryList {
@@ -87,6 +106,8 @@ export interface InquiryList {
 }
 
 export const QUESTION_MAX = 1000;
+/** Polling interval while a question is answered: often enough to show the draft grow. */
+export const ANSWER_POLL_MS = 750;
 
 export function isPending(status: InquiryStatus): boolean {
   return status === "queued" || status === "retrieving" || status === "generating";

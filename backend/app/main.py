@@ -20,6 +20,7 @@ from app.rag.gate import ModelGate
 from app.rag.indexing import IndexProgress
 from app.rag.inquiries import router as inquiries_router
 from app.rag.ollama import OllamaEmbeddingProvider, OllamaGenerationProvider
+from app.rag.progress import AnswerProgress
 from app.rag.router import router as index_router
 from app.sources.router import router as sources_router
 from app.storage.blobs import LocalBlobStore
@@ -38,6 +39,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     index_progress = IndexProgress()
     generation_provider = OllamaGenerationProvider.from_settings(settings)
     model_gate = ModelGate()
+    answer_progress = AnswerProgress()
     worker = Worker(
         session_factory,
         build_handlers(
@@ -47,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             index_progress,
             generation_provider,
             model_gate,
+            answer_progress,
         ),
         threads=settings.worker_threads,
         poll_interval_s=settings.worker_poll_interval_s,
@@ -71,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.index_progress = index_progress
     app.state.generation_provider = generation_provider
     app.state.model_gate = model_gate
+    app.state.answer_progress = answer_progress
 
     register_error_handlers(app)
     install_request_guards(app, settings.allowed_hosts)

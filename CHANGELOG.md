@@ -4,6 +4,11 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — answer progress in the Ask tab
+- While a question is answered, the Ask tab shows each step as it happens (searching the case, the model reading the passages, writing, checking citations and statements) with counts and times, and the model's draft as it is written, labelled "not checked yet". Finished answers have "How this answer was made". These are the pipeline's real steps; Gemma 3 4B does not reason separately (`RAG_DESIGN.md` §13.1).
+- `GET /api/inquiries/{id}` returns `progress` while the question is pending (kept in memory, not stored).
+- Answer generation streams from Ollama (`stream: true`); the timeout covers the whole stream.
+
 ### Fixed — first use of the Ask tab
 - Every question on the owner's own PDF was refused as "not enough evidence": the 0.6 score floor depends on how a question is worded and rejected answerable questions (best score 0.528 with the right passages ranked first). The floor is back to 0.45; the model, citation check, and support check decide the rest (`RAG_DESIGN.md` §17).
 - One-word answers ("Binance [S1]") were hidden as unsupported because the support check needed three words per sentence.

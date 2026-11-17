@@ -128,7 +128,7 @@ describe("Ask", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
 
-    expect(await screen.findByText(/Writing the answer/)).toBeTruthy();
+    expect((await screen.findByRole("status")).textContent).toBe("Writing the answer");
     const post = calls.find((c) => c.method === "POST");
     expect(post?.url).toBe(`/api/cases/${caseId}/inquiries`);
     expect(post?.body).toEqual({ question: "Berapa selisih anggaran banjir?" });
@@ -230,6 +230,77 @@ describe("Ask", () => {
     expect(problem.textContent).toContain("Could not answer: A model Korpus needs is not installed");
     expect(problem.textContent).toContain("Run: ollama pull gemma3:4b");
     expect(problem.textContent).not.toContain("bge-m3");
+  });
+
+  it("shows each step and the unchecked draft while the answer is written", async () => {
+    serve([
+      inquiry({
+        status: "generating",
+        finished_at: null,
+        answer: null,
+        citation_checks: null,
+        duration_ms: null,
+        progress: {
+          steps: [
+            { key: "search", running: false, elapsed_ms: 1240, counts: { passages: 6, sources: 2, best: 0.612 } },
+            { key: "read", running: false, elapsed_ms: 8000, counts: { passages: 3 } },
+            { key: "write", running: true, elapsed_ms: 2500, counts: { tokens: 41 } },
+          ],
+          draft: "Audit menemukan selisih [S1",
+        },
+      }),
+    ]);
+    renderPanel();
+
+    const steps = within(await screen.findByRole("list", { name: "Steps" })).getAllByRole("listitem");
+    const texts = steps.map((s) => s.textContent);
+    expect(texts[0]).toContain("Searched the case's sources6 passages from 2 sources · best match 0.61");
+    expect(texts[0]).toContain("1.2 s");
+    expect(texts[1]).toContain("gemma3:4b read 3 passages");
+    expect(steps[2]?.className).toContain("step--running");
+    expect(texts[2]).toContain("Writing the answer41 tokens");
+    expect(screen.getByText(/Draft, not checked yet/)).toBeTruthy();
+    expect(screen.getByText("Audit menemukan selisih [S1")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Writing the answer");
+    // The draft is not an answer: no citation buttons, no trace yet.
+    expect(screen.queryByRole("button", { name: /Show S1/ })).toBeNull();
+    expect(screen.queryByText(/How this answer was made/)).toBeNull();
+  });
+
+  it("tells how a finished answer was made", async () => {
+    serve([inquiry()]);
+    renderPanel();
+
+    const trace = (await screen.findByText(/How this answer was made · 30.0 s/)).closest("details");
+    expect(trace).toBeTruthy();
+    const text = trace?.textContent ?? "";
+    expect(text).toContain("3 passages from 1 source · best match 0.79");
+    expect(text).toContain("gemma3:4b read 2 passages1,200 tokens of prompt");
+    expect(text).toContain("Wrote the answer40 tokens");
+    expect(text).toContain("2 passages cited · 1 of 2 statements match their passage");
+  });
+
+  it("tells that the model was not asked below the score floor", async () => {
+    serve([
+      inquiry({
+        status: "insufficient_evidence",
+        insufficient_reason: "below_score_floor",
+        answer: null,
+        citation_checks: null,
+        prompt_tokens: null,
+        output_tokens: null,
+        llm_model: null,
+        retrieval_params: { min_score: 0.45 },
+        excerpts: [excerpt(1, { score: 0.31, in_prompt: false, cited: false })],
+      }),
+    ]);
+    renderPanel();
+
+    const trace = (await screen.findByText(/How this answer was made/)).closest("details");
+    const text = trace?.textContent ?? "";
+    expect(text).toContain("best match 0.31");
+    expect(text).toContain("The best match is below the minimum of 0.45.");
+    expect(text).not.toContain("Wrote the answer");
   });
 
   it("switches between earlier questions", async () => {

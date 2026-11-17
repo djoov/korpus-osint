@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,7 +16,8 @@ from app.core.errors import ApiError
 from app.db.session import get_session
 from app.jobs import queue
 from app.jobs.models import JobKind
-from app.rag.models import Inquiry, InquiryExcerpt
+from app.rag.models import Inquiry, InquiryExcerpt, InquiryStatus
+from app.rag.progress import AnswerProgress
 from app.sources.models import Document, Source
 
 router = APIRouter(tags=["inquiries"], responses=ERROR_RESPONSES)
@@ -86,6 +87,28 @@ class CitationCheck(BaseModel):
     supported: bool
 
 
+class ProgressStep(BaseModel):
+    key: Literal["search", "read", "write", "check"] = Field(
+        description="search: embedding the question and searching the case; read: the model "
+        "loads and reads the excerpts (until its first token); write: the model writes; "
+        "check: citations and statements are checked."
+    )
+    running: bool
+    elapsed_ms: int
+    counts: dict[str, float] = Field(
+        description="search: passages, sources, best; read: passages; write: tokens (about "
+        "one per streamed part); check: citations, statements, supported."
+    )
+
+
+class AnswerProgressRead(BaseModel):
+    steps: list[ProgressStep]
+    draft: str | None = Field(
+        description="The model's text so far, before any check. Not an answer; replaced by "
+        "the checked answer when the job ends."
+    )
+
+
 class InquirySummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -120,6 +143,9 @@ class InquiryRead(InquirySummary):
     error_code: str | None
     error_detail: str | None
     excerpts: list[ExcerptRead]
+    progress: AnswerProgressRead | None = Field(
+        default=None, description="What the answer job is doing; only while it is pending."
+    )
 
 
 class InquiryList(BaseModel):
@@ -127,6 +153,29 @@ class InquiryList(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+_PENDING = {
+    InquiryStatus.QUEUED.value,
+    InquiryStatus.RETRIEVING.value,
+    InquiryStatus.GENERATING.value,
+}
+
+
+def _progress(request: Request, inquiry: Inquiry) -> AnswerProgressRead | None:
+    registry: AnswerProgress | None = getattr(request.app.state, "answer_progress", None)
+    if registry is None or inquiry.status not in _PENDING:
+        return None
+    snapshot = registry.get(inquiry.id)
+    if snapshot is None:
+        return None
+    return AnswerProgressRead(
+        steps=[
+            ProgressStep(key=s.key, running=s.running, elapsed_ms=s.elapsed_ms, counts=s.counts)
+            for s in snapshot.steps
+        ],
+        draft=snapshot.draft,
+    )
 
 
 def _read(session: Session, inquiry: Inquiry) -> InquiryRead:
@@ -165,7 +214,7 @@ def _read(session: Session, inquiry: Inquiry) -> InquiryRead:
         **{
             name: getattr(inquiry, name)
             for name in InquiryRead.model_fields
-            if name not in InquirySummary.model_fields and name != "excerpts"
+            if name not in InquirySummary.model_fields and name not in {"excerpts", "progress"}
         },
         excerpts=excerpts,
     )
@@ -187,11 +236,14 @@ def ask(case_id: uuid.UUID, data: QuestionIn, session: SessionDep) -> InquiryRea
 
 
 @router.get("/inquiries/{inquiry_id}", response_model=InquiryRead)
-def get_inquiry(inquiry_id: uuid.UUID, session: SessionDep) -> InquiryRead:
+def get_inquiry(inquiry_id: uuid.UUID, session: SessionDep, request: Request) -> InquiryRead:
+    """The question and its answer; while it is being answered, also `progress`."""
     inquiry = session.get(Inquiry, inquiry_id)
     if inquiry is None:
         raise InquiryNotFound()
-    return _read(session, inquiry)
+    read = _read(session, inquiry)
+    read.progress = _progress(request, inquiry)
+    return read
 
 
 @router.get("/cases/{case_id}/inquiries", response_model=InquiryList)

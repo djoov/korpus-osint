@@ -162,7 +162,7 @@ def test_generation_request_sets_context_and_low_temperature() -> None:
         False,
     )
     [body] = seen
-    assert body["stream"] is False
+    assert body["stream"] is True
     assert body["options"] == {"num_ctx": 8192, "num_predict": 700, "temperature": 0.1}
     assert [m["role"] for m in body["messages"]] == ["system", "user"]
 
@@ -194,3 +194,43 @@ def test_generation_follows_the_loopback_rule() -> None:
     with pytest.raises(ModelError) as info:
         remote.generate("s", "u", num_predict=10)
     assert info.value.code == "ollama_not_local" and seen == []
+
+
+def test_a_streamed_answer_is_assembled_and_reported_as_it_arrives() -> None:
+    lines = [
+        {"message": {"role": "assistant", "content": "Jawa"}, "done": False},
+        {"message": {"role": "assistant", "content": ""}, "done": False},
+        {"message": {"role": "assistant", "content": "ban [S1]."}, "done": False},
+        {
+            "message": {"role": "assistant", "content": ""},
+            "done": True,
+            "done_reason": "length",
+            "prompt_eval_count": 900,
+            "eval_count": 3,
+        },
+    ]
+    stream = httpx2.Response(200, text="\n".join(json.dumps(line) for line in lines) + "\n")
+    seen: list[tuple[str, int]] = []
+
+    result = generator(stream).generate(
+        "s", "u", num_predict=10, on_text=lambda text, n: seen.append((text, n))
+    )
+
+    assert (result.text, result.prompt_tokens, result.output_tokens, result.truncated) == (
+        "Jawaban [S1].",
+        900,
+        3,
+        True,
+    )
+    assert seen == [("Jawa", 1), ("Jawaban [S1].", 3)]
+
+
+def test_an_error_in_the_middle_of_the_stream_is_reported() -> None:
+    lines = [
+        {"message": {"role": "assistant", "content": "Jawa"}, "done": False},
+        {"error": "model runner has unexpectedly stopped"},
+    ]
+    stream = httpx2.Response(200, text="\n".join(json.dumps(line) for line in lines))
+    with pytest.raises(ModelError) as info:
+        generator(stream).generate("s", "u", num_predict=10)
+    assert info.value.code == "ollama_unavailable" and info.value.transient
