@@ -97,7 +97,9 @@ Exit criteria:
 - Chunks remain linked to their source/document.
 
 ## Phase 4 — Retrieval and investigation chat
-Status: Planned
+Status: In progress
+
+Design (Accepted 2026-11-17): `RAG_DESIGN.md` Part 2 (spike results, retrieval, generation, citation checking, background answering, interface). Milestones 4A (retrieval, Gemma adapter, answer job, API) and 4B (Ask tab, citation view, calibration) follow in that order.
 
 Deliverables:
 - Case-scoped semantic retrieval.
