@@ -106,6 +106,7 @@ Design (Accepted 2026-11-17): `RAG_DESIGN.md` Part 2 (spike results, retrieval, 
 |---|---|---|
 | 4A | `inquiry` tables, retrieval, Gemma adapter and generation status, prompt and context budget, citation checking, `answer_inquiry` job with the indexing gate, API | Implemented (2026-11-17) |
 | 4B | Ask tab, answer view with citations and highlighted passages, question history, calibration with a question set, relative window and support check (approved after the 4A live check), documentation | Implemented (2026-11-17) |
+| 4C | Answer progress view (steps, streamed draft); cloud answering with Groq and Gemini and the local model as fallback (ADR-0007, trial phase) | Implemented (2026-11-17); live check with cloud keys pending |
 
 Deliverables:
 - Case-scoped semantic retrieval.

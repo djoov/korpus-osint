@@ -9,6 +9,7 @@ All notable project changes should be documented here.
 - With a key set, the question and the excerpts given to the model are sent to that provider (`.env.example`, ADR-0007).
 - Migration `0009`: `inquiry.llm_provider` (earlier answers set to `ollama`), `llm_attempts`, `reasoning`. The API returns them; `progress` names the model at work, failed providers, and a reasoning model's thinking.
 - `GET /api/system/generation` lists the providers in order with readiness, rest time, and problems, the provider the next question goes to, and listed providers without a key.
+- Ask tab: the model at work with a "cloud" tag, handovers when a provider fails, the model's thinking (marked as model output, not evidence), the provider on every answer with what was sent, and the order in which models answer.
 
 ### Added — answer progress in the Ask tab
 - While a question is answered, the Ask tab shows each step as it happens (searching the case, the model reading the passages, writing, checking citations and statements) with counts and times, and the model's draft as it is written, labelled "not checked yet". Finished answers have "How this answer was made". These are the pipeline's real steps; Gemma 3 4B does not reason separately (`RAG_DESIGN.md` §13.1).

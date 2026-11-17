@@ -118,6 +118,10 @@ export function AskPanel({ caseId, archived, onCount }: Props) {
   }
 
   const notReady = generation && generation.ready === false ? generation.problems[0] : undefined;
+  // "Groq → Google Gemini → gemma3:4b (this machine)": who answers, in order (ADR-0007).
+  const order = generation?.providers
+    ?.map((p) => (p.local ? `${p.model} (this machine)` : `${p.label}${p.resting_s ? " (resting)" : ""}`))
+    .join(" → ");
 
   return (
     <div className="ask">
@@ -138,6 +142,14 @@ export function AskPanel({ caseId, archived, onCount }: Props) {
           <div className="ask__row">
             <p className="hint">
               Answers come only from this case's indexed sources and cite them. Ctrl+Enter asks.
+              {order && (
+                <>
+                  <br />
+                  Answered by: {order}.
+                  {generation?.providers.some((p) => !p.local) &&
+                    " With a cloud model, the question and the closest passages are sent to it."}
+                </>
+              )}
             </p>
             <button type="submit" disabled={asking || !question.trim()}>
               {asking ? "Asking…" : "Ask"}

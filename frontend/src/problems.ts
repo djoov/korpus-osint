@@ -87,7 +87,12 @@ const PROBLEMS: Record<string, Problem> = {
     title: "The configured model cannot write answers",
     hint: "Set KORPUS_LLM_MODEL to a text model such as gemma3:4b.",
   },
-  generation_invalid: { title: "Ollama returned an unusable answer" },
+  generation_invalid: { title: "The model returned an unusable answer" },
+  rate_limited: { title: "The cloud model's free quota is used up for now", hint: "Korpus uses the next model; try again in a minute." },
+  cloud_unavailable: { title: "The cloud model could not be reached", hint: "Check the internet connection." },
+  cloud_auth: { title: "The cloud provider refused the API key", hint: "Check the key in .env and restart the backend." },
+  cloud_rejected: { title: "The cloud provider refused the request" },
+  providers_resting: { title: "Every answering model failed recently", hint: "The question is tried again shortly." },
   context_overflow: {
     title: "The excerpts did not fit the model's context",
     hint: "Ask a narrower question, or raise KORPUS_LLM_NUM_CTX.",

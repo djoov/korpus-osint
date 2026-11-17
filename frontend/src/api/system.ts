@@ -18,17 +18,32 @@ export function getEmbeddingStatus(signal?: AbortSignal): Promise<EmbeddingStatu
   return apiRequest<EmbeddingStatus>("/system/embedding", { signal, timeoutMs: 30_000 });
 }
 
-export interface GenerationStatus {
-  ready: boolean;
+export interface ProviderStatus {
+  name: string;
+  label: string;
   model: string;
-  installed_name: string | null;
-  model_digest: string | null;
-  context_length: number | null;
-  num_ctx: number;
+  local: boolean;
+  ready: boolean;
+  /** Seconds until a provider that failed recently is used again. */
+  resting_s: number | null;
+  rest_code: string | null;
   problems: { code: string; message: string }[];
 }
 
-/** Whether questions can be answered now (the answering model). */
+export interface GenerationStatus {
+  ready: boolean;
+  /** The provider the next question goes to. */
+  next_provider: string | null;
+  next_model: string | null;
+  /** In the order they are tried (ADR-0007). */
+  providers: ProviderStatus[];
+  /** Cloud providers listed in the configuration but without an API key. */
+  without_key: string[];
+  /** When no provider is ready: why. */
+  problems: { code: string; message: string }[];
+}
+
+/** Whether questions can be answered now, and by which models. */
 export function getGenerationStatus(signal?: AbortSignal): Promise<GenerationStatus> {
   return apiRequest<GenerationStatus>("/system/generation", { signal, timeoutMs: 30_000 });
 }

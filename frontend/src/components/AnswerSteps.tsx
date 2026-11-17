@@ -1,16 +1,26 @@
-import type { Inquiry, ProgressStep, ProgressStepKey } from "../api/inquiries";
+import {
+  type Inquiry,
+  type ModelInUse,
+  type ProgressStep,
+  type ProgressStepKey,
+  failureText,
+  isCloud,
+  providerName,
+} from "../api/inquiries";
 import { plural } from "../format";
 
 /** Steps of an answer, shown while it is prepared (from `inquiry.progress`) and, once it
- * is finished, rebuilt from what the inquiry stores. Gemma 3 4B does not reason in a
- * separate pass, so these are the pipeline's real steps, not the model's thoughts. */
+ * is finished, rebuilt from what the inquiry stores. These are the pipeline's real steps.
+ * Gemma 3 4B does not reason separately; a cloud reasoning model's thinking is shown as
+ * such only when the provider returns it (ADR-0007). */
 
 interface Row {
-  key: ProgressStepKey | "queue";
-  running: boolean;
+  key: ProgressStepKey | "queue" | "failed";
+  state: "running" | "done" | "failed";
   label: string;
   detail?: string;
   seconds?: number;
+  cloud?: boolean;
 }
 
 function seconds(ms: number): number {
@@ -21,9 +31,19 @@ function count(step: ProgressStep, name: string): number | undefined {
   return step.counts[name];
 }
 
-function stepRow(step: ProgressStep, model: string): Row {
-  const n = (name: string) => count(step, name) ?? 0;
-  const base = { key: step.key, running: step.running, seconds: seconds(step.elapsed_ms) };
+/** "openai/gpt-oss-120b (Groq)" or "gemma3:4b". */
+function who(model: ModelInUse | null | undefined, fallback: string): string {
+  if (!model) return fallback;
+  return model.local ? model.model : `${model.model} (${model.label})`;
+}
+
+function stepRow(step: ProgressStep, name: string, model: ModelInUse | null | undefined): Row {
+  const n = (key: string) => count(step, key) ?? 0;
+  const base = {
+    key: step.key,
+    state: step.running ? ("running" as const) : ("done" as const),
+    seconds: seconds(step.elapsed_ms),
+  };
   switch (step.key) {
     case "search": {
       const best = count(step, "best");
@@ -39,16 +59,23 @@ function stepRow(step: ProgressStep, model: string): Row {
                 (best === undefined ? "" : ` · best match ${best.toFixed(2)}`),
       };
     }
-    case "read":
+    case "read": {
+      const cloud = model ? !model.local : false;
       return {
         ...base,
+        cloud,
         label: step.running
-          ? `${model} is reading ${plural(n("passages"), "passage")}`
-          : `${model} read ${plural(n("passages"), "passage")}`,
-        detail: step.running
-          ? "Loading the model and reading the passages; the first word can take a while."
-          : undefined,
+          ? `${name} is reading ${plural(n("passages"), "passage")}`
+          : `${name} read ${plural(n("passages"), "passage")}`,
+        detail: !step.running
+          ? undefined
+          : cloud
+            ? `The question and these passages were sent to ${model?.label}.`
+            : "Loading the model and reading the passages; the first word can take a while.",
       };
+    }
+    case "think":
+      return { ...base, label: step.running ? "Thinking" : "Thought it through" };
     case "write":
       return {
         ...base,
@@ -69,32 +96,65 @@ function stepRow(step: ProgressStep, model: string): Row {
   }
 }
 
-/** Rows while the answer is prepared. Without progress (an older backend, or a poll
+/** Rows while the answer is prepared. A provider that failed shows as a failed `read`,
+ * followed by the next provider's steps. Without progress (an older backend, or a poll
  * before the job started) the status alone gives one row. */
 function liveRows(inquiry: Inquiry): Row[] {
-  const model = inquiry.llm_model ?? "The model";
-  const steps = inquiry.progress?.steps ?? [];
-  if (steps.length > 0) return steps.map((s) => stepRow(s, model));
-  switch (inquiry.status) {
-    case "queued":
-      return [{ key: "queue", running: true, label: "Waiting for a free worker" }];
-    case "retrieving":
-      return [{ key: "search", running: true, label: "Searching the case's sources" }];
-    default:
-      return [{ key: "write", running: true, label: "Writing the answer" }];
+  const progress = inquiry.progress;
+  const steps = progress?.steps ?? [];
+  if (steps.length === 0) {
+    switch (inquiry.status) {
+      case "queued":
+        return [{ key: "queue", state: "running", label: "Waiting for a free worker" }];
+      case "retrieving":
+        return [{ key: "search", state: "running", label: "Searching the case's sources" }];
+      default:
+        return [{ key: "write", state: "running", label: "Writing the answer" }];
+    }
   }
+  const failed = progress?.failed ?? [];
+  const reads = steps.filter((s) => s.key === "read").length;
+  const current = who(progress?.model, inquiry.llm_model ?? "The model");
+  // Each attempt starts with `read`. Every attempt but the current one failed; the
+  // steps of a failed attempt (it may have started writing) fold into one failed row.
+  let attempt = -1;
+  let inFailed = false;
+  return steps.flatMap((step): Row[] => {
+    if (step.key === "read") {
+      attempt += 1;
+      const failure = attempt < reads - 1 || failed.length >= reads ? failed[attempt] : undefined;
+      inFailed = failure !== undefined;
+      if (failure) {
+        return [
+          {
+            key: "failed",
+            state: "failed",
+            seconds: seconds(step.elapsed_ms),
+            label: `${failure.label} could not answer`,
+            detail: `${failureText(failure.code)}; handing over to the next model.`,
+          },
+        ];
+      }
+    } else if (inFailed && step.key !== "check") {
+      return [];
+    }
+    return [stepRow(step, current, progress?.model)];
+  });
 }
 
-function StepList({ rows }: { rows: Row[] }) {
+function StepList({ rows, label = "Steps" }: { rows: Row[]; label?: string }) {
   return (
-    <ol className="steps" aria-label="Steps">
-      {rows.map((row) => (
-        <li key={row.key} className={row.running ? "step step--running" : "step"}>
+    <ol className="steps" aria-label={label}>
+      {rows.map((row, i) => (
+        <li key={`${row.key}-${i}`} className={`step step--${row.state}`}>
           <span className="step__icon" aria-hidden="true">
-            {row.running ? "" : "✓"}
+            {row.state === "done" ? "✓" : row.state === "failed" ? "✕" : ""}
           </span>
           <span className="step__body">
-            <span className="step__label">{row.label}</span>
+            <span className="step__label">
+              {row.label}
+              {row.cloud && <span className="tag tag--cloud">cloud</span>}
+            </span>
             {row.detail && <span className="step__detail">{row.detail}</span>}
           </span>
           {row.seconds !== undefined && <span className="step__time">{row.seconds.toFixed(1)} s</span>}
@@ -104,10 +164,23 @@ function StepList({ rows }: { rows: Row[] }) {
   );
 }
 
+function Thinking({ text, live }: { text: string; live: boolean }) {
+  return (
+    <details className="thinking" open={live}>
+      <summary>{live ? "The model's thinking (live)" : "The model's thinking"}</summary>
+      <p className="thinking__note">Model output, not evidence. Only the cited passages back the answer.</p>
+      <div className="thinking__text">{text}</div>
+    </details>
+  );
+}
+
 export function LiveSteps({ inquiry, elapsed }: { inquiry: Inquiry; elapsed: number }) {
   const rows = liveRows(inquiry);
-  const current = rows.find((r) => r.running) ?? rows[rows.length - 1];
-  const draft = inquiry.progress?.draft;
+  const current = rows.find((r) => r.state === "running") ?? rows[rows.length - 1];
+  const progress = inquiry.progress;
+  const draft = progress?.draft;
+  const writing = progress?.steps.some((s) => s.key === "write" && s.running) ?? false;
+  const thinking = progress?.steps.some((s) => s.key === "think" && s.running) ?? false;
   return (
     <div className="working">
       <p className="working__head">
@@ -119,6 +192,7 @@ export function LiveSteps({ inquiry, elapsed }: { inquiry: Inquiry; elapsed: num
         {current?.label}
       </p>
       <StepList rows={rows} />
+      {progress?.reasoning && <Thinking text={progress.reasoning} live={thinking} />}
       {draft && (
         <div className="draft">
           <p className="draft__label">
@@ -126,9 +200,7 @@ export function LiveSteps({ inquiry, elapsed }: { inquiry: Inquiry; elapsed: num
           </p>
           <div className="draft__text">
             {draft}
-            {inquiry.progress?.steps.some((s) => s.key === "write" && s.running) && (
-              <span className="draft__caret" aria-hidden="true" />
-            )}
+            {writing && <span className="draft__caret" aria-hidden="true" />}
           </div>
         </div>
       )}
@@ -143,16 +215,22 @@ export function AnswerTrace({ inquiry }: { inquiry: Inquiry }) {
   const best = excerpts.reduce((top, e) => Math.max(top, e.score), 0);
   const given = excerpts.filter((e) => e.in_prompt).length;
   const checks = inquiry.citation_checks ?? [];
-  const model = inquiry.llm_model ?? "The model";
+  const provider = inquiry.llm_provider ?? "ollama";
+  const cloud = isCloud(inquiry.llm_provider);
+  const model = inquiry.llm_model
+    ? cloud
+      ? `${inquiry.llm_model} (${providerName(provider)})`
+      : inquiry.llm_model
+    : "The model";
   const floor = inquiry.retrieval_params?.min_score;
   const rows: Row[] = [];
 
   if (inquiry.insufficient_reason === "no_indexed_sources") {
-    rows.push({ key: "search", running: false, label: "No indexed source to search" });
+    rows.push({ key: "search", state: "done", label: "No indexed source to search" });
   } else if (excerpts.length > 0) {
     rows.push({
       key: "search",
-      running: false,
+      state: "done",
       label: "Searched the case's sources",
       detail: `${plural(excerpts.length, "passage")} from ${plural(sources, "source")} · best match ${best.toFixed(2)}`,
     });
@@ -160,7 +238,7 @@ export function AnswerTrace({ inquiry }: { inquiry: Inquiry }) {
   if (inquiry.insufficient_reason === "below_score_floor") {
     rows.push({
       key: "read",
-      running: false,
+      state: "done",
       label: "Stopped before asking the model",
       detail:
         floor === undefined
@@ -168,35 +246,53 @@ export function AnswerTrace({ inquiry }: { inquiry: Inquiry }) {
           : `The best match is below the minimum of ${floor.toFixed(2)}.`,
     });
   }
-  if (inquiry.prompt_tokens !== null) {
+  for (const attempt of inquiry.llm_attempts ?? []) {
+    rows.push({
+      key: "failed",
+      state: "failed",
+      label: `${providerName(attempt.provider)} could not answer`,
+      detail: `${failureText(attempt.error)}; handed over to the next model.`,
+    });
+  }
+  const asked = inquiry.output_tokens !== null || inquiry.prompt_tokens !== null;
+  if (asked) {
     rows.push({
       key: "read",
-      running: false,
+      state: "done",
+      cloud,
       label: `${model} read ${plural(given, "passage")}`,
-      detail: `${plural(inquiry.prompt_tokens, "token")} of prompt`,
+      detail:
+        [
+          inquiry.prompt_tokens !== null && `${plural(inquiry.prompt_tokens, "token")} of prompt`,
+          cloud && `the question and these passages were sent to ${providerName(provider)}`,
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined,
     });
+  }
+  if (inquiry.reasoning) {
+    rows.push({ key: "think", state: "done", label: "Thought it through" });
   }
   if (inquiry.output_tokens !== null) {
     rows.push({
       key: "write",
-      running: false,
+      state: "done",
       label: "Wrote the answer",
       detail: plural(inquiry.output_tokens, "token"),
     });
   }
-  if (inquiry.prompt_tokens !== null) {
+  if (asked) {
     const cited = excerpts.filter((e) => e.cited).length;
     const supported = checks.filter((c) => c.supported).length;
     const parts = [
       cited === 0 ? "no valid citation" : `${plural(cited, "passage")} cited`,
-      checks.length > 0 &&
-        `${supported} of ${plural(checks.length, "statement")} match their passage`,
+      checks.length > 0 && `${supported} of ${plural(checks.length, "statement")} match their passage`,
       inquiry.dropped_citations > 0 &&
         `${plural(inquiry.dropped_citations, "reference")} to passages not given removed`,
     ].filter(Boolean);
     rows.push({
       key: "check",
-      running: false,
+      state: "done",
       label: "Checked citations and statements",
       detail: parts.join(" · "),
     });
@@ -206,10 +302,9 @@ export function AnswerTrace({ inquiry }: { inquiry: Inquiry }) {
   const total = inquiry.duration_ms === null ? null : seconds(inquiry.duration_ms);
   return (
     <details className="trace">
-      <summary>
-        How this answer was made{total !== null && ` · ${total.toFixed(1)} s`}
-      </summary>
+      <summary>How this answer was made{total !== null && ` · ${total.toFixed(1)} s`}</summary>
       <StepList rows={rows} />
+      {inquiry.reasoning && <Thinking text={inquiry.reasoning} live={false} />}
     </details>
   );
 }

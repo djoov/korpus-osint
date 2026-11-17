@@ -1629,3 +1629,57 @@ mark.passage-mark {
     color: var(--ink);
   }
 }
+
+/* --- cloud answers (ADR-0007) ------------------------------------------------------ */
+
+.tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-family: var(--ui);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 0.1em;
+}
+
+.tag--cloud {
+  color: var(--busy);
+  background: var(--busy-soft);
+}
+
+.step--failed .step__icon {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.step--failed .step__label {
+  color: var(--ink-2);
+}
+
+.thinking {
+  margin-top: 10px;
+  font-size: var(--step--1);
+}
+
+.thinking > summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-style: italic;
+}
+
+.thinking__note {
+  margin: 6px 0 4px;
+  color: var(--ink-2);
+}
+
+.thinking__text {
+  max-height: 14em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  color: var(--ink-2);
+  border-left: 2px solid var(--rule);
+  padding-left: 10px;
+  font-style: italic;
+}

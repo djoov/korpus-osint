@@ -48,7 +48,7 @@ export interface CitationCheck {
   supported: boolean;
 }
 
-export type ProgressStepKey = "search" | "read" | "write" | "check";
+export type ProgressStepKey = "search" | "read" | "think" | "write" | "check";
 
 /** One step of a running answer job. Counts per step: search (passages, sources, best),
  * read (passages), write (tokens), check (citations, statements, supported). */
@@ -59,10 +59,23 @@ export interface ProgressStep {
   counts: Record<string, number>;
 }
 
+export interface ModelInUse {
+  provider: string;
+  label: string;
+  model: string;
+  local: boolean;
+}
+
 export interface AnswerProgress {
   steps: ProgressStep[];
   /** The model's text so far, before any check. Not an answer. */
   draft: string | null;
+  /** A reasoning model's thinking so far, when the provider returns it. */
+  reasoning?: string | null;
+  /** The model working on the question now. */
+  model?: ModelInUse | null;
+  /** Providers that failed on this question, in order. */
+  failed?: { provider: string; label: string; code: string }[];
 }
 
 export interface InquirySummary {
@@ -83,8 +96,14 @@ export interface Inquiry extends InquirySummary {
   citation_checks: CitationCheck[] | null;
   unsupported_citations: number;
   mixed_digests: boolean;
+  /** "ollama" (this machine) or the cloud provider that answered, e.g. "groq". */
+  llm_provider?: string | null;
   llm_model: string | null;
   llm_model_digest: string | null;
+  /** Providers that failed before the one that answered. */
+  llm_attempts?: { provider: string; model: string; error: string }[] | null;
+  /** The model's thinking before the answer, when it returned it. */
+  reasoning?: string | null;
   embedding_model: string | null;
   prompt_version: string | null;
   retrieval_params: Record<string, number> | null;
@@ -129,6 +148,37 @@ export function listInquiries(caseId: string, signal?: AbortSignal): Promise<Inq
     query: { limit: 50 },
     signal,
   });
+}
+
+const PROVIDER_NAMES: Record<string, string> = {
+  groq: "Groq",
+  gemini: "Google Gemini",
+  ollama: "Ollama",
+};
+
+/** Display name of a model provider. */
+export function providerName(provider: string): string {
+  return PROVIDER_NAMES[provider] ?? provider;
+}
+
+export function isCloud(provider: string | null | undefined): boolean {
+  return !!provider && provider !== "ollama";
+}
+
+const FAILURE_TEXT: Record<string, string> = {
+  rate_limited: "its free quota is used up for now",
+  cloud_unavailable: "it could not be reached",
+  cloud_auth: "it refused the API key",
+  model_missing: "the model is not available",
+  input_too_long: "the question and passages were too long for it",
+  generation_invalid: "its answer was unusable",
+  cloud_rejected: "it refused the request",
+  ollama_unavailable: "Ollama could not be reached",
+};
+
+/** Why a provider could not answer, in a few words. */
+export function failureText(code: string): string {
+  return FAILURE_TEXT[code] ?? code.replace(/_/g, " ");
 }
 
 /** Display name of an excerpt's source. */
