@@ -21,7 +21,7 @@ const base: Case = {
 
 const noSources = { items: [], total: 0, limit: 200, offset: 0 };
 /** The case page also lists its sources and feeds. */
-const isEmptyList = (url: string) => /\/(sources|feeds)\?limit=200$/.test(url);
+const isEmptyList = (url: string) => /\/((sources|feeds)\?limit=200|inquiries\?limit=50)$/.test(url);
 
 function renderAt(path: string) {
   return render(

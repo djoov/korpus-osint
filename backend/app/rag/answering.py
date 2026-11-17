@@ -28,6 +28,7 @@ from app.rag.models import Inquiry, InquiryExcerpt, InquiryStatus, InsufficientR
 from app.rag.ollama import OllamaGenerationProvider
 from app.rag.prompt import PROMPT_VERSION, SYSTEM, build_user_message, select_for_prompt
 from app.rag.retrieval import Excerpt, retrieve
+from app.rag.support import LEXICAL_MIN, claims, cosine, lexical_coverage, passage_sentences
 
 logger = logging.getLogger("korpus.answer")
 
@@ -36,7 +37,9 @@ logger = logging.getLogger("korpus.answer")
 class AnswerSettings:
     top_k: int = 8
     per_source: int = 4
-    min_score: float = 0.45
+    min_score: float = 0.6
+    relative_window: float = 0.08
+    support_min_score: float = 0.6
     num_predict: int = 700
 
 
@@ -75,6 +78,8 @@ class AnswerInquiryHandler:
             "top_k": settings.top_k,
             "per_source": settings.per_source,
             "min_score": settings.min_score,
+            "relative_window": settings.relative_window,
+            "support_min_score": settings.support_min_score,
         }
         inquiry.embedding_model = self._embeddings.model
         session.commit()
@@ -117,8 +122,11 @@ class AnswerInquiryHandler:
         if model.capabilities is not None and "completion" not in model.capabilities:
             raise JobError("model_not_generative", f"Model {model.name!r} cannot generate text.")
 
+        # Only excerpts close to the best one go to the model: weaker ones on a different
+        # subject led the 4B model to answer from them (live check, RAG_DESIGN.md §10).
+        close = [e for e in excerpts if e.score >= top - settings.relative_window]
         given = select_for_prompt(
-            excerpts,
+            close,
             inquiry.question,
             num_ctx=self._generation.num_ctx,
             num_predict=settings.num_predict,
@@ -154,10 +162,22 @@ class AnswerInquiryHandler:
         inquiry.answer_truncated = generated.truncated
         inquiry.dropped_citations = checked.dropped
         self._mark_cited(session, inquiry, checked.cited)
+        checks = self._check_support(checked.text, prompt_excerpts) if checked.cited else []
+        inquiry.citation_checks = checks or None
+        inquiry.unsupported_citations = sum(not c["supported"] for c in checks)
 
-        if checked.cited:
+        if checked.cited and any(c["supported"] for c in checks):
             inquiry.answer = checked.text
             self._finish(inquiry, InquiryStatus.ANSWERED, started)
+        elif checked.cited:
+            # Every cited sentence is far from the passage it cites: not shown as an answer.
+            inquiry.uncited_output = checked.text
+            self._finish(
+                inquiry,
+                InquiryStatus.INSUFFICIENT_EVIDENCE,
+                started,
+                reason=InsufficientReason.UNSUPPORTED_CITATIONS,
+            )
         elif checked.declined:
             self._finish(
                 inquiry,
@@ -185,6 +205,7 @@ class AnswerInquiryHandler:
                 "excerpts": len(excerpts),
                 "given": given,
                 "cited": len(checked.cited),
+                "unsupported": inquiry.unsupported_citations,
                 "top_score": round(top, 4),
                 "prompt_tokens": generated.prompt_tokens,
                 "output_tokens": generated.output_tokens,
@@ -210,6 +231,40 @@ class AnswerInquiryHandler:
             inquiry.updated_at = inquiry.finished_at
 
     # --- helpers ------------------------------------------------------------------
+
+    def _check_support(self, answer: str, given: list[Excerpt]) -> list[dict[str, object]]:
+        """Check each cited sentence against the excerpts it cites (support.py): its best
+        similarity to a sentence of those excerpts, and how many of its words they contain."""
+        vectors: dict[int, list[list[float]]] = {}  # excerpt number -> sentence vectors
+        results: list[dict[str, object]] = []
+        try:
+            for claim in claims(answer):
+                cited = [n for n in claim.labels if 1 <= n <= len(given)]
+                if not cited:
+                    continue
+                claim_vector = self._embeddings.embed(claim.text).vector
+                for n in cited:
+                    if n not in vectors:
+                        vectors[n] = [
+                            self._embeddings.embed(s).vector
+                            for s in passage_sentences(given[n - 1].text)
+                        ]
+                score = max(cosine(claim_vector, v) for n in cited for v in vectors[n])
+                words = lexical_coverage(claim.text, " ".join(given[n - 1].text for n in cited))
+                results.append(
+                    {
+                        "start": claim.start,
+                        "end": claim.end,
+                        "labels": cited,
+                        "score": round(score, 4),
+                        "lexical": round(words, 4),
+                        "supported": score >= self._settings.support_min_score
+                        or words >= LEXICAL_MIN,
+                    }
+                )
+        except ModelError as error:
+            raise _job_error(error) from error
+        return results
 
     @staticmethod
     def _set_status(inquiry: Inquiry, status: InquiryStatus) -> None:

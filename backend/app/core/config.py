@@ -90,7 +90,11 @@ class Settings(BaseSettings):
     llm_num_predict: int = Field(default=700, ge=64, le=4096)
     retrieval_top_k: int = Field(default=8, ge=1, le=50)
     retrieval_per_source: int = Field(default=4, ge=1, le=50)
-    retrieval_min_score: float = Field(default=0.45, ge=-1.0, le=1.0)
+    retrieval_min_score: float = Field(default=0.6, ge=-1.0, le=1.0)
+    # Only excerpts within this distance of the best score go to the model (§10).
+    retrieval_relative_window: float = Field(default=0.08, ge=0.0, le=2.0)
+    # A cited sentence must reach this similarity to a cited excerpt (§12).
+    support_min_score: float = Field(default=0.6, ge=-1.0, le=1.0)
 
     @field_validator("ollama_url")
     @classmethod

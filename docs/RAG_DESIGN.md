@@ -112,7 +112,7 @@ Phase 3 exit criteria (`IMPLEMENTATION_PLAN.md`): a document can be indexed (3B)
 
 # Part 2 — Retrieval and investigation chat (Phase 4)
 
-- Status: **Accepted** (2026-11-17).
+- Status: **Accepted** (2026-11-17); implemented in 4A and 4B with the changes approved after the 4A live check (§10.5, §12, §17).
 - Scope: how a case-scoped question finds passages, how Gemma 3 4B answers from them, how citations are checked, and how an answer is shown. It fills in `DATA_MODEL.md` §5.6 (`inquiry`, `inquiry_context`).
 
 ## 9. Spike results (2026-11-17, this machine)
@@ -136,8 +136,9 @@ Consequences: an answer takes from about 25 s to over 90 s, mostly reading the p
 1. The question (1–1,000 characters) is embedded with the same provider and model as the chunks (`truncate: false`).
 2. Exact cosine search (`<=>`), filtered first by case, over embeddings of the configured model. Only the **latest indexed capture of each source** takes part (earlier captures keep their chunks for answers that already cite them).
 3. **Top 8** by similarity, at most **4 per source**, so one long document cannot crowd out the others. Every candidate is stored with its rank and score (`inquiry_context`), cited or not.
-4. **Score floor 0.45:** if the best excerpt scores below it, the answer is "insufficient evidence" without calling the model (saves 25–90 s). From §9 the floor sits between unrelated passages (0.36–0.38) and answering ones (0.61+). It is a starting value, calibrated in the 4B live check with a question set, and stored with each inquiry (`retrieval_params`).
-5. If embeddings of more than one model digest exist in the case, the answer says so (mixed weights rank less reliably); re-indexing resolves it.
+4. **Score floor 0.6** (calibrated in 4B, §17; 0.45 in 4A): if the best excerpt scores below it, the answer is "insufficient evidence" without calling the model (2 s instead of 15–90 s). Stored with each inquiry (`retrieval_params`).
+5. **Relative window 0.08** (added in 4B, approved 2026-11-17): only excerpts scoring within 0.08 of the best one are given to the model; the others are still stored and shown as "not given to the model". In the 4A live check the model answered a QUIC question from weaker excerpts of an unrelated RFC; with the window the same question is answered from the right one (§17).
+6. If embeddings of more than one model digest exist in the case, the answer says so (mixed weights rank less reliably); re-indexing resolves it.
 
 ## 11. Generation
 - **Adapter** `GenerationProvider.generate(system, user, options) -> (text, prompt_tokens, output_tokens)` with `model` and `describe()`. Ollama implementation: `POST /api/chat`, `stream: false`, with the same loopback rule, timeouts, response-size limit, and call serialization as the embedding adapter.
@@ -149,6 +150,7 @@ Consequences: an answer takes from about 25 s to over 90 s, mostly reading the p
 ## 12. Checking the answer
 - Citations are parsed as `[S<n>]` (also `[S1, S3]` and `[S1][S3]`). A number that was given to the model becomes a citation of that excerpt (`inquiry_context.cited = true`). Any other number is **removed from the answer**, counted (`inquiry.dropped_citations`), and logged; the UI says "The model referred to a source it was not given; that reference was removed."
 - **Outcomes** (`DATA_MODEL.md` §5.6): `answered` (at least one valid citation); `insufficient_evidence` (below the score floor, the model said so, or the answer has no valid citation; in the last case the model's text is kept but shown collapsed as "uncited model output"); `failed` (Ollama or configuration problem, with the reason).
+- **Support check** (added in 4B, approved 2026-11-17): every sentence of the answer that carries citations is compared with the passages it cites. It is supported when its BGE-M3 similarity to the closest sentence of those passages (or to a whole passage) reaches 0.6, or when at least 80% of its content words (three or more letters, or numbers; common English and Indonesian function words ignored) occur in them. Embeddings make the check cross-lingual (an Indonesian answer from an English source); the word share catches short answers such as a list of names. Unsupported sentences are marked in the answer; an answer whose cited sentences all fail is `insufficient_evidence` with reason `unsupported_citations`, and its text is kept collapsed. Results are stored per sentence (`inquiry.citation_checks`). This catches obvious misattribution; it is not proof, and the reviewer still reads the passage.
 - Further failure codes: `model_not_generative` (the configured model cannot generate text), `generation_invalid` (unusable response), `context_overflow` (the prompt filled the context), `inquiry_missing`.
 - An excerpt keeps a copy of its passage (document, character range, page, text), so a citation survives re-indexing (`DATA_MODEL.md` §5.6).
 - Korpus never marks an answer or a claim as verified. The answer is labelled as generated by the model from N excerpts, and every citation opens the exact passage, so the reviewer checks it.
@@ -190,5 +192,31 @@ Through the API with Gemma 3 4B on the development data, while 5 documents were 
 | "What does the Expires header field update change?" | The RFC was not indexed yet; best excerpt 0.543 passed the 0.45 floor, and the answer cited S6 (a Python release note) for a sentence taken from S5: **misattributed citation** |
 
 Findings for 4B: the 0.45 floor is too low for English technical text (unhelpful excerpts reach 0.50–0.57; answering ones 0.63+); and checking that a cited number was given is not enough, because the 4B model attaches statements to the wrong excerpt.
+
+## 17. Calibration (4B, 2026-11-17)
+A question set on the development data, asked through the API with Gemma 3 4B: 9 answerable questions (English and Indonesian, one answered by three sources together) and 6 unanswerable ones (unrelated, and near-domain such as Java in a Python case). Results judged by hand.
+
+**Score floor.** Best excerpt of every answerable question: 0.662–0.769, always from the right source. Unanswerable: 0.430–0.541. The floor moves from 0.45 to **0.6**, between the two; all six unanswerable questions are now refused without a model call.
+
+**Support check.** The first version compared each sentence with the whole passage at 0.6 and hid 4 of 9 correct answers: short statements such as "GET, HEAD, OPTIONS, and TRACE [S2]" scored 0.49 against a 1,500-character passage that says exactly that. Offline with BGE-M3 on the same answers plus the misattributed sentence from 4A:
+
+| Measure | Correct statements | Misattributed (4A) |
+|---|---|---|
+| Similarity to the whole passage | 0.30–0.83 | 0.37 |
+| Similarity to the closest sentence | 0.67–1.00 (two exceptions below) | 0.47 |
+| Share of words in the cited passages | 0.8–1.0 | 0.17 |
+
+The exceptions: a list of three languages cited from three passages, each holding one (covered by the union of the cited passages), and a bare date that appears only in the excerpt label, not in its text (correctly reported as unsupported).
+
+**Second run** with floor 0.6, the relative window, and the sentence-level check:
+
+| | First run | Second run |
+|---|---|---|
+| Answerable questions answered | 4 of 9 | 7 of 9 |
+| Unanswerable questions refused | 6 of 6 (4 after a model call) | 6 of 6, all without a model call (2 s) |
+| Wrong answers shown | 0 | 0 |
+| References to excerpts not given | 0 | 0 |
+
+The two answerable questions not answered: the bare date (above), and one the model itself declined. Answers took 12–26 s. Limits: 15 questions on one machine's data; the thresholds are settings (`KORPUS_RETRIEVAL_MIN_SCORE`, `KORPUS_RETRIEVAL_RELATIVE_WINDOW`, `KORPUS_SUPPORT_MIN_SCORE`) and should be checked again on other material.
 
 Phase 4 exit criteria (`IMPLEMENTATION_PLAN.md`): questions retrieve relevant chunks (4A retrieval, 4B calibration), answers cite actual retrieved sources (4A checking, 4B view), no fabricated source references (removed and counted by 4A, measured in 4B).

@@ -114,6 +114,7 @@ class InsufficientReason(StrEnum):
     BELOW_SCORE_FLOOR = "below_score_floor"
     MODEL_DECLINED = "model_declined"
     NO_VALID_CITATION = "no_valid_citation"
+    UNSUPPORTED_CITATIONS = "unsupported_citations"
 
 
 def _in(column: str, values: type[StrEnum]) -> str:
@@ -135,6 +136,10 @@ class Inquiry(Base):
     uncited_output: Mapped[str | None] = mapped_column(Text)
     answer_truncated: Mapped[bool] = mapped_column(Boolean, default=False)
     dropped_citations: Mapped[int] = mapped_column(Integer, default=0)
+    # One entry per cited sentence: offsets into `answer` (or `uncited_output`), the
+    # excerpt numbers, the best similarity, and whether it reached the threshold.
+    citation_checks: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    unsupported_citations: Mapped[int] = mapped_column(Integer, default=0)
     mixed_digests: Mapped[bool] = mapped_column(Boolean, default=False)
     llm_model: Mapped[str | None] = mapped_column(Text)
     llm_model_digest: Mapped[str | None] = mapped_column(Text)
@@ -158,6 +163,7 @@ class Inquiry(Base):
         ),
         CheckConstraint("char_length(question) BETWEEN 1 AND 1000", name="question_length"),
         CheckConstraint("dropped_citations >= 0", name="dropped_citations_non_negative"),
+        CheckConstraint("unsupported_citations >= 0", name="unsupported_citations_non_negative"),
         Index(None, "case_id", "created_at"),
     )
 

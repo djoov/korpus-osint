@@ -131,6 +131,7 @@ describe("Case page", () => {
     mockFetch((call) => {
       if (call.url.includes("/sources")) return json(page(sources));
       if (call.url.includes("/feeds")) return json(page([]));
+      if (call.url.includes("/inquiries")) return json(page([]));
       return json(kase);
     });
     render(

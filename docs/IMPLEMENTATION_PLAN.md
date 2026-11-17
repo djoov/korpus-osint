@@ -97,13 +97,15 @@ Exit criteria:
 - Chunks remain linked to their source/document.
 
 ## Phase 4 — Retrieval and investigation chat
-Status: In progress
+Status: Implemented (2026-11-17)
+
+Verification: a 15-question calibration set on the development data (`RAG_DESIGN.md` §17): every answerable question retrieved its source first; 7 of 9 were answered with supported citations, the other 2 reported insufficient evidence; all 6 unanswerable questions were refused; no wrong answer shown and no reference to an excerpt the model was not given. 598 backend and 69 frontend tests pass.
 
 Design (Accepted 2026-11-17): `RAG_DESIGN.md` Part 2 (spike results, retrieval, generation, citation checking, background answering, interface). 
 | Milestone | Scope | Status |
 |---|---|---|
 | 4A | `inquiry` tables, retrieval, Gemma adapter and generation status, prompt and context budget, citation checking, `answer_inquiry` job with the indexing gate, API | Implemented (2026-11-17) |
-| 4B | Ask tab, answer view with citations and highlighted passages, question history, calibration with a question set, documentation | Planned |
+| 4B | Ask tab, answer view with citations and highlighted passages, question history, calibration with a question set, relative window and support check (approved after the 4A live check), documentation | Implemented (2026-11-17) |
 
 Deliverables:
 - Case-scoped semantic retrieval.

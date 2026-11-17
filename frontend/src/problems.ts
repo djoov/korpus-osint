@@ -65,7 +65,8 @@ const PROBLEMS: Record<string, Problem> = {
     title: "Ollama is configured on another machine",
     hint: "Case text would leave this computer. Use a local Ollama, or allow it explicitly with KORPUS_OLLAMA_ALLOW_REMOTE.",
   },
-  model_missing: { title: "The embedding model is not installed", hint: "Run: ollama pull bge-m3" },
+  // The detail from the backend names the model and the exact `ollama pull` command.
+  model_missing: { title: "A model Korpus needs is not installed in Ollama" },
   model_not_embedding: {
     title: "The configured model cannot index text",
     hint: "Set KORPUS_EMBEDDING_MODEL to an embedding model such as bge-m3.",
@@ -81,6 +82,18 @@ const PROBLEMS: Record<string, Problem> = {
   text_missing: { title: "There is no extracted text to index" },
   lease_lost: { title: "Indexing was interrupted", hint: "Try again." },
   schema_missing: { title: "The database is not up to date", hint: "Run: uv run alembic upgrade head" },
+  // Answering questions (RAG_DESIGN.md Part 2)
+  model_not_generative: {
+    title: "The configured model cannot write answers",
+    hint: "Set KORPUS_LLM_MODEL to a text model such as gemma3:4b.",
+  },
+  generation_invalid: { title: "Ollama returned an unusable answer" },
+  context_overflow: {
+    title: "The excerpts did not fit the model's context",
+    hint: "Ask a narrower question, or raise KORPUS_LLM_NUM_CTX.",
+  },
+  context_too_small: { title: "The model's context is smaller than configured" },
+  inquiry_missing: { title: "The question no longer exists" },
 };
 
 export function describeProblem(code: string): Problem {
@@ -109,6 +122,7 @@ const JOB_KINDS: Record<string, string> = {
   parse_document: "Extracting text",
   poll_feed: "Reading the feed",
   index_document: "Indexing for search",
+  answer_inquiry: "Answering a question",
 };
 
 export function describeJobKind(kind: string): string {

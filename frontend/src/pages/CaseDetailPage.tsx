@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 
 import { type Case, type CaseFields, archiveCase, getCase, reopenCase, updateCase } from "../api/cases";
 import { ApiError } from "../api/client";
 import { type EmbeddingStatus, getEmbeddingStatus } from "../api/system";
 import { AddMaterial, type MaterialKind } from "../components/AddMaterial";
+import { AskPanel } from "../components/AskPanel";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { CaseForm } from "../components/CaseForm";
 import { ErrorMessage } from "../components/ErrorMessage";
@@ -13,7 +14,7 @@ import { SourcesSection } from "../components/SourcesSection";
 import { formatDateTime, formatRelative } from "../format";
 import { describeProblem } from "../problems";
 
-type Tab = "sources" | "feeds";
+type Tab = "sources" | "feeds" | "ask";
 
 /** Shown only when documents cannot be indexed now; reading still works. */
 function IndexingPaused({ status }: { status: EmbeddingStatus | null }) {
@@ -70,10 +71,15 @@ export function CaseDetailPage() {
   const [actionError, setActionError] = useState<unknown>(null);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<Tab>("sources");
+  const [searchParams] = useSearchParams();
+  const requested = searchParams.get("tab");
+  const [tab, setTab] = useState<Tab>(
+    requested === "feeds" || requested === "ask" ? requested : "sources",
+  );
   const [refreshKey, setRefreshKey] = useState(0);
   const [sourceCount, setSourceCount] = useState<number | null>(null);
   const [feedCount, setFeedCount] = useState<number | null>(null);
+  const [askCount, setAskCount] = useState<number | null>(null);
   const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
 
@@ -136,6 +142,7 @@ export function CaseDetailPage() {
   const tabs: { id: Tab; label: string; count: number | null }[] = [
     { id: "sources", label: "Sources", count: sourceCount },
     { id: "feeds", label: "Feeds", count: feedCount },
+    { id: "ask", label: "Ask", count: askCount },
   ];
 
   return (
@@ -223,6 +230,9 @@ export function CaseDetailPage() {
           refreshKey={refreshKey}
           onCount={setSourceCount}
         />
+      </div>
+      <div role="tabpanel" id="panel-ask" aria-labelledby="tab-ask" hidden={tab !== "ask"}>
+        <AskPanel caseId={kase.id} archived={archived} onCount={setAskCount} />
       </div>
       <div role="tabpanel" id="panel-feeds" aria-labelledby="tab-feeds" hidden={tab !== "feeds"}>
         <FeedsSection

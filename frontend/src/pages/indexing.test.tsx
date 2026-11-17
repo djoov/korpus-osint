@@ -210,7 +210,8 @@ describe("Source page index", () => {
 
     await screen.findByRole("heading", { name: "Search index" });
     const block = indexBlock();
-    expect(within(block).getByText("The embedding model is not installed")).toBeTruthy();
+    expect(within(block).getByText("A model Korpus needs is not installed in Ollama")).toBeTruthy();
+    expect(within(block).getByText("Run: ollama pull bge-m3")).toBeTruthy();
     fireEvent.click(within(block).getByRole("button", { name: "Retry indexing" }));
 
     expect(await within(indexBlock()).findByText("Waiting to index")).toBeTruthy();
@@ -233,6 +234,7 @@ describe("Case page", () => {
     mockFetch((call) => {
       if (call.url.includes("/sources")) return json(page([]));
       if (call.url.includes("/feeds")) return json(page([]));
+      if (call.url.includes("/inquiries")) return json(page([]));
       if (call.url.includes("/system/embedding")) {
         return json({
           ready: false,

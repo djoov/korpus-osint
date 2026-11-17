@@ -56,6 +56,8 @@ def build_handlers(
                 top_k=settings.retrieval_top_k,
                 per_source=settings.retrieval_per_source,
                 min_score=settings.retrieval_min_score,
+                relative_window=settings.retrieval_relative_window,
+                support_min_score=settings.support_min_score,
                 num_predict=settings.llm_num_predict,
             ),
         ),

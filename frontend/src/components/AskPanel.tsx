@@ -1,0 +1,204 @@
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+
+import {
+  type Inquiry,
+  type InquiryList,
+  type InquirySummary,
+  QUESTION_MAX,
+  askQuestion,
+  getInquiry,
+  isPending,
+  listInquiries,
+} from "../api/inquiries";
+import { POLL_MS } from "../api/sources";
+import { type GenerationStatus, getGenerationStatus } from "../api/system";
+import { formatDateTime, formatRelative } from "../format";
+import { describeProblem } from "../problems";
+import { AnswerView } from "./AnswerView";
+import { ErrorMessage, describeError } from "./ErrorMessage";
+import { Badge } from "./StatusBadge";
+
+const STATUS: Record<InquirySummary["status"], [string, "busy" | "ok" | "warn" | "bad"]> = {
+  queued: ["Waiting", "busy"],
+  retrieving: ["Searching", "busy"],
+  generating: ["Writing", "busy"],
+  answered: ["Answered", "ok"],
+  insufficient_evidence: ["Not enough evidence", "warn"],
+  failed: ["Failed", "bad"],
+};
+
+interface Props {
+  caseId: string;
+  archived: boolean;
+  /** Reports the number of questions, for the tab label. */
+  onCount?: (total: number) => void;
+}
+
+export function AskPanel({ caseId, archived, onCount }: Props) {
+  const [question, setQuestion] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
+  const [history, setHistory] = useState<InquiryList | null>(null);
+  const [historyError, setHistoryError] = useState<unknown>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Inquiry | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [generation, setGeneration] = useState<GenerationStatus | null>(null);
+  const reloadHistory = useCallback(() => setHistoryVersion((v) => v + 1), []);
+
+  useEffect(() => {
+    if (archived) return;
+    const controller = new AbortController();
+    getGenerationStatus(controller.signal).then(setGeneration, () => setGeneration(null));
+    return () => controller.abort();
+  }, [archived]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listInquiries(caseId, controller.signal).then(
+      (list) => {
+        if (!Array.isArray(list.items)) return; // unexpected answer: keep what is shown
+        setHistory(list);
+        setHistoryError(null);
+        setSelectedId((current) => current ?? list.items[0]?.id ?? null);
+      },
+      (e: unknown) => {
+        if (!controller.signal.aborted) setHistoryError(e);
+      },
+    );
+    return () => controller.abort();
+  }, [caseId, historyVersion]);
+
+  useEffect(() => {
+    if (history) onCount?.(history.total);
+  }, [history, onCount]);
+
+  // Load the selected question; poll while it is being answered.
+  const [tick, setTick] = useState(0);
+  const pendingIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    getInquiry(selectedId, controller.signal).then(
+      (inquiry) => {
+        setSelected(inquiry);
+        // The history shows statuses: refresh it when a question we watched finishes.
+        if (isPending(inquiry.status)) pendingIds.current.add(inquiry.id);
+        else if (pendingIds.current.delete(inquiry.id)) reloadHistory();
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [selectedId, tick, reloadHistory]);
+  const waiting = selected !== null && selected.id === selectedId && isPending(selected.status);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setTick((t) => t + 1), POLL_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, selected]);
+
+  async function handleAsk(event?: FormEvent) {
+    event?.preventDefault();
+    const text = question.trim();
+    if (!text || asking) return;
+    setAsking(true);
+    setAskError(null);
+    try {
+      const created = await askQuestion(caseId, text);
+      setQuestion("");
+      setSelected(created);
+      pendingIds.current.add(created.id);
+      setSelectedId(created.id);
+      reloadHistory();
+    } catch (e) {
+      setAskError(describeError(e));
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  const notReady = generation && generation.ready === false ? generation.problems[0] : undefined;
+
+  return (
+    <div className="ask">
+      {!archived && (
+        <form className="ask__form" onSubmit={handleAsk}>
+          <label htmlFor="question-input">Ask about this case</label>
+          <textarea
+            id="question-input"
+            rows={2}
+            maxLength={QUESTION_MAX}
+            placeholder="For example: What did the audit find about the flood budget?"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void handleAsk();
+            }}
+          />
+          <div className="ask__row">
+            <p className="hint">
+              Answers come only from this case's indexed sources and cite them. Ctrl+Enter asks.
+            </p>
+            <button type="submit" disabled={asking || !question.trim()}>
+              {asking ? "Asking…" : "Ask"}
+            </button>
+          </div>
+          {askError && (
+            <p className="error" role="alert">
+              {askError}
+            </p>
+          )}
+          {notReady && (
+            <p className="notice">
+              Questions cannot be answered right now: {describeProblem(notReady.code).title}.{" "}
+              {notReady.message}
+            </p>
+          )}
+        </form>
+      )}
+
+      <ErrorMessage error={historyError} />
+      {history && history.items.length === 0 && (
+        <div className="empty">
+          <p>
+            {archived
+              ? "No questions were asked in this case."
+              : "No questions yet. Ask one above; the answer cites the passages it is based on."}
+          </p>
+        </div>
+      )}
+
+      {history && history.items.length > 0 && (
+        <div className="ask__layout">
+          <div className="ask__answer">{selected && <AnswerView inquiry={selected} />}</div>
+          <nav className="ask__history" aria-label="Earlier questions">
+            <h4>Questions ({history.total})</h4>
+            <ul>
+              {history.items.map((item) => {
+                const [label, tone] = STATUS[item.status];
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="history-item"
+                      aria-pressed={item.id === selectedId}
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      <span className="history-item__question">{item.question}</span>
+                      <span className="history-item__meta">
+                        <Badge label={label} tone={tone} />
+                        <span title={formatDateTime(item.created_at)}>
+                          {formatRelative(item.created_at)}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        </div>
+      )}
+    </div>
+  );
+}

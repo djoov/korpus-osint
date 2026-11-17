@@ -36,7 +36,8 @@ See [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
 - **Implemented:** Phase 0, repository foundation. Phase 1, case management: create, list, view, edit, archive, and reopen cases in the web UI, stored in PostgreSQL.
 - **Implemented:** Phase 2, source and document ingestion: public URLs (safe fetch, robots.txt), PDF and TXT upload, RSS/Atom feeds, text extraction.
 - **Implemented:** Phase 3, RAG indexing (`docs/RAG_DESIGN.md`): every capture with text is chunked and embedded with BGE-M3 through a local Ollama, automatically; the source page shows the chunks retrieval will see.
-- **Next:** Phase 4, retrieval and investigation chat.
+- **Implemented:** Phase 4, investigation chat: ask a question in a case's Ask tab; Gemma 3 4B answers only from the case's indexed passages, every citation opens its passage, statements that do not match their passage are marked, and Korpus says when the evidence is not enough.
+- **Next:** Phase 5, OSINT discovery.
 
 Per-phase status is tracked in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 

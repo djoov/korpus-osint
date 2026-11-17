@@ -4,6 +4,18 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 4, Milestone 4B (investigation chat in the UI)
+- Ask tab on the case page: question box, history, and the answer with citation buttons; each opens its passage with source, page, capture date, and a link that highlights the passage in the source text (`?doc=&from=&to=`). All retrieved passages are listed with score and whether they were given and cited. Each insufficient-evidence reason is explained. `?tab=ask` opens the tab directly.
+- Relative window: only excerpts within 0.08 of the best score go to the model (`KORPUS_RETRIEVAL_RELATIVE_WINDOW`).
+- Support check for every cited sentence (closest-sentence similarity or word coverage); unsupported statements are marked, and an answer whose citations all fail is not shown as an answer (migration `0008`: `citation_checks`, `unsupported_citations`, reason `unsupported_citations`; `KORPUS_SUPPORT_MIN_SCORE`).
+
+### Changed
+- Score floor 0.45 → 0.6 after calibration (`RAG_DESIGN.md` §17).
+
+### Fixed — found while building 4B
+- "Model not installed" named the embedding model and `ollama pull bge-m3` even when the answering model was missing; the message now relies on the backend's detail, which names the right model.
+- The citation check's word share was not returned by the API.
+
 ### Added — Phase 4, Milestone 4A (retrieval and answering backend)
 - Migration `0007`: tables `inquiry` and `inquiry_context` (with a copy of each passage, so citations survive re-indexing), job kind `answer_inquiry`.
 - Case-scoped retrieval: exact cosine search over the latest indexed capture of each source, top 8, at most 4 per source, score floor 0.45.

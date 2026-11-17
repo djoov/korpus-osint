@@ -23,6 +23,13 @@ router = APIRouter(tags=["inquiries"], responses=ERROR_RESPONSES)
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
+InsufficientReasonValue = Literal[
+    "no_indexed_sources",
+    "below_score_floor",
+    "model_declined",
+    "no_valid_citation",
+    "unsupported_citations",
+]
 InquiryStatusValue = Literal[
     "queued", "retrieving", "generating", "answered", "insufficient_evidence", "failed"
 ]
@@ -70,6 +77,15 @@ class ExcerptRead(BaseModel):
     text: str
 
 
+class CitationCheck(BaseModel):
+    start: int
+    end: int
+    labels: list[int]
+    score: float  # best similarity to a sentence of the cited passages
+    lexical: float | None = None  # share of the sentence's words found in them
+    supported: bool
+
+
 class InquirySummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -77,7 +93,7 @@ class InquirySummary(BaseModel):
     case_id: uuid.UUID
     question: str
     status: InquiryStatusValue
-    insufficient_reason: str | None
+    insufficient_reason: InsufficientReasonValue | None
     created_at: datetime
     finished_at: datetime | None
 
@@ -87,6 +103,11 @@ class InquiryRead(InquirySummary):
     uncited_output: str | None
     answer_truncated: bool
     dropped_citations: int
+    citation_checks: list[CitationCheck] | None = Field(
+        description="One entry per cited sentence: its offsets in `answer` (or "
+        "`uncited_output`), the excerpt numbers, similarity, and whether it is supported."
+    )
+    unsupported_citations: int
     mixed_digests: bool
     llm_model: str | None
     llm_model_digest: str | None

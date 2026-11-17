@@ -44,7 +44,20 @@ function highlight(
  * Source content is untrusted: it is only ever rendered as text, never as HTML.
  * PDF page breaks (form feed, \f) become page labels.
  */
-export function TextViewer({ documentId }: { documentId: string }) {
+export interface PassageRange {
+  /** Character offsets into the whole extracted text (form feeds included). */
+  start: number;
+  end: number;
+}
+
+export function TextViewer({
+  documentId,
+  passage,
+}: {
+  documentId: string;
+  /** A cited passage to mark and scroll to. */
+  passage?: PassageRange | null;
+}) {
   const [data, setData] = useState<DocumentText | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [query, setQuery] = useState("");
@@ -78,6 +91,12 @@ export function TextViewer({ documentId }: { documentId: string }) {
     mark?.scrollIntoView?.({ block: "center" });
   }, [current, pattern]);
 
+  const passageStart = passage?.start;
+  useEffect(() => {
+    if (passageStart === undefined || !data) return;
+    sheet.current?.querySelector(".passage-mark")?.scrollIntoView?.({ block: "center" });
+  }, [passageStart, data]);
+
   if (error) return <ErrorMessage error={error} />;
   if (!data) return <p className="muted">Loading text…</p>;
   if (!data.text) {
@@ -87,9 +106,31 @@ export function TextViewer({ documentId }: { documentId: string }) {
   const pages = data.text.split("\f");
   const shown = Math.min(total, MAX_MARKS);
   let first = 0;
+  let pageStart = 0;
   const rendered = pages.map((page, i) => {
-    const { nodes, marks } = highlight(page, pattern, first, current);
-    first += marks;
+    // The cited passage, if it lies on this page (chunks never cross a page).
+    const from = passage ? passage.start - pageStart : -1;
+    const to = passage ? passage.end - pageStart : -1;
+    const segments: [string, boolean][] =
+      from >= 0 && to <= page.length && from < to
+        ? [
+            [page.slice(0, from), false],
+            [page.slice(from, to), true],
+            [page.slice(to), false],
+          ]
+        : [[page, false]];
+    pageStart += page.length + 1;
+    const nodes = segments.map(([text, isPassage], k) => {
+      const result = highlight(text, pattern, first, current);
+      first += result.marks;
+      return isPassage ? (
+        <mark key={k} className="passage-mark" aria-label="Cited passage">
+          {result.nodes}
+        </mark>
+      ) : (
+        <span key={k}>{result.nodes}</span>
+      );
+    });
     return (
       <div key={i} className="sheet__page">
         {pages.length > 1 && <p className="page-marker">Page {i + 1}</p>}

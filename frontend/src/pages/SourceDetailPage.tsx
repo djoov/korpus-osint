@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 
 import { getCase } from "../api/cases";
 import { ApiError } from "../api/client";
@@ -226,15 +226,24 @@ export function SourceDetailPage() {
   const [error, setError] = useState<unknown>(null);
   const [actionError, setActionError] = useState<unknown>(null);
   const [acting, setActing] = useState(false);
-  const [chosenDoc, setChosenDoc] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  // A link from an answer's citation: ?doc=<capture>&from=<offset>&to=<offset>.
+  const citedDoc = searchParams.get("doc");
+  const citedFrom = Number(searchParams.get("from"));
+  const citedTo = Number(searchParams.get("to"));
+  const cited =
+    citedDoc && Number.isInteger(citedFrom) && Number.isInteger(citedTo) && citedFrom < citedTo
+      ? { doc: citedDoc, start: citedFrom, end: citedTo }
+      : null;
+  const [chosenDoc, setChosenDoc] = useState<string | null>(citedDoc);
   const [view, setView] = useState<"text" | "chunks">("text");
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
     setSource(null);
     setError(null);
-    setChosenDoc(null);
-  }, [sourceId]);
+    setChosenDoc(citedDoc);
+  }, [sourceId, citedDoc]);
 
   // Only for the breadcrumb: the page works without it.
   useEffect(() => {
@@ -394,7 +403,10 @@ export function SourceDetailPage() {
               {view === "chunks" && doc.chunk_count > 0 ? (
                 <ChunkViewer documentId={doc.id} />
               ) : (
-                <TextViewer documentId={doc.id} />
+                <TextViewer
+                  documentId={doc.id}
+                  passage={cited && cited.doc === doc.id ? cited : null}
+                />
               )}
             </>
           ) : (

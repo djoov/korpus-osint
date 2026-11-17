@@ -62,7 +62,8 @@ class KeywordEmbedder:
 class FakeGeneration:
     def __init__(
         self,
-        reply: str | Callable[[str], str] = "Selisihnya Rp 3 miliar [S1].",
+        reply: str
+        | Callable[[str], str] = "Audit anggaran banjir menemukan selisih di tiga kecamatan [S1].",
         *,
         prompt_tokens: int = 1000,
         error: ModelError | None = None,
@@ -159,18 +160,24 @@ def test_a_question_is_answered_with_checked_citations(
     inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir menurut audit?")
     gate = ModelGate()
     generation = FakeGeneration(
-        "Audit menemukan selisih Rp 3 miliar [S1]. Sumber lain [S9].", gate=gate
+        "Audit anggaran banjir menemukan selisih [S1]. Sumber lain [S9].", gate=gate
     )
 
     run_all(session_factory, generation, gate)
 
     inquiry = fresh(db_session, inquiry)
     assert inquiry.status == "answered"
-    assert inquiry.answer == "Audit menemukan selisih Rp 3 miliar [S1]. Sumber lain."
+    assert inquiry.answer == "Audit anggaran banjir menemukan selisih [S1]. Sumber lain."
     assert inquiry.dropped_citations == 1
     assert (inquiry.llm_model, inquiry.llm_model_digest) == ("gemma3:4b", "g" * 64)
     assert (inquiry.embedding_model, inquiry.prompt_version) == ("bge-m3", "answer/1")
-    assert inquiry.retrieval_params == {"top_k": 8, "per_source": 4, "min_score": 0.45}
+    assert inquiry.retrieval_params == {
+        "top_k": 8,
+        "per_source": 4,
+        "min_score": 0.6,
+        "relative_window": 0.08,
+        "support_min_score": 0.6,
+    }
     assert inquiry.prompt_tokens == 1000 and inquiry.duration_ms is not None
     assert inquiry.finished_at is not None and inquiry.insufficient_reason is None
     [first, *_] = excerpts_of(db_session, inquiry)
@@ -408,7 +415,9 @@ def test_api_asks_lists_and_reads_answers(
 
     detail = db_client.get(f"/api/inquiries/{created['id']}").json()
     assert detail["status"] == "answered"
-    assert detail["answer"] == "Selisihnya Rp 3 miliar [S1]."
+    [check] = detail["citation_checks"]
+    assert check["lexical"] == 1.0 and check["supported"] is True
+    assert detail["answer"] == "Audit anggaran banjir menemukan selisih di tiga kecamatan [S1]."
     first = detail["excerpts"][0]
     assert (first["label"], first["cited"], first["in_prompt"]) == ("S1", True, True)
     assert first["source_title"] == "Sumber Audit angg"
@@ -542,3 +551,86 @@ def test_unit_check_of_the_fake_embedder() -> None:
         a * b for a, b in zip(e.embed(FLOOD).vector, e.embed("resep nasi").vector, strict=True)
     )
     assert related > 0.8 > 0.45 > unrelated
+
+
+# --- 4B: relative window and citation support ----------------------------------------
+
+
+def test_only_excerpts_close_to_the_best_go_to_the_model(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    weaker = make_source(db_session, flood.case_id, status="captured", title="Lemah")
+    indexed_document(db_session, "Banjir kecil terjadi di sungai.", source=weaker)
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir menurut audit?")
+    generation = FakeGeneration()
+
+    run_all(session_factory, generation, ModelGate())
+
+    excerpts = excerpts_of(db_session, fresh(db_session, inquiry))
+    assert len(excerpts) == 2
+    best, weak = excerpts
+    assert best.in_prompt and not weak.in_prompt  # retrieved, shown, not given
+    assert best.score - weak.score > 0.08
+    assert "Banjir kecil" not in generation.prompts[0]
+    assert fresh(db_session, inquiry).retrieval_params["relative_window"] == 0.08
+
+
+def test_each_cited_sentence_is_checked_against_its_passage(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    http = make_source(db_session, flood.case_id, status="captured", title="HTTP")
+    indexed_document(db_session, HTTP + " Audit anggaran banjir.", source=http)
+    inquiry = ask(db_session, flood.case_id, "Apa temuan audit anggaran banjir?")
+    reply = (
+        "Audit anggaran banjir menemukan selisih di kecamatan [S1]. "
+        "HTTP cache rules apply to stored responses [S1]."
+    )
+
+    run_all(session_factory, FakeGeneration(reply), ModelGate())
+
+    inquiry = fresh(db_session, inquiry)
+    assert inquiry.status == "answered"
+    supported, misattributed = inquiry.citation_checks
+    assert (supported["supported"], misattributed["supported"]) == (True, False)
+    assert supported["labels"] == [1] and supported["score"] > 0.6 > misattributed["score"]
+    assert inquiry.answer[supported["start"] : supported["end"]].startswith("Audit anggaran")
+    assert inquiry.answer[misattributed["start"] : misattributed["end"]].startswith("HTTP cache")
+    assert inquiry.unsupported_citations == 1
+
+
+def test_an_answer_whose_citations_all_fail_the_check_is_not_shown(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    flood = indexed_document(db_session, FLOOD)
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir?")
+
+    run_all(
+        session_factory, FakeGeneration("HTTP cache rules apply to responses [S1]."), ModelGate()
+    )
+
+    inquiry = fresh(db_session, inquiry)
+    assert (inquiry.status, inquiry.insufficient_reason) == (
+        "insufficient_evidence",
+        "unsupported_citations",
+    )
+    assert inquiry.answer is None
+    assert inquiry.uncited_output == "HTTP cache rules apply to responses [S1]."
+    assert inquiry.unsupported_citations == 1
+
+
+def test_a_short_list_answer_is_supported_by_its_words(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    """Calibration: "GET, HEAD, OPTIONS, and TRACE [S2]" was hidden by a whole-passage
+    comparison although the passage says exactly that."""
+    flood = indexed_document(db_session, FLOOD)
+    inquiry = ask(db_session, flood.case_id, "Berapa selisih anggaran banjir?")
+
+    run_all(session_factory, FakeGeneration("Rp 3 miliar, tiga kecamatan [S1]."), ModelGate())
+
+    inquiry = fresh(db_session, inquiry)
+    [check] = inquiry.citation_checks
+    assert check["lexical"] == 1.0 and check["supported"] is True
+    assert inquiry.status == "answered"

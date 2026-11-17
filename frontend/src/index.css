@@ -1185,3 +1185,247 @@ mark.mark--current {
   margin: 6px 0 2px;
   accent-color: var(--accent);
 }
+
+/* --- questions ------------------------------------------------------------------- */
+
+.ask__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.ask__form > label {
+  font-weight: 600;
+}
+
+.ask__form textarea {
+  resize: vertical;
+  min-height: 3.2em;
+}
+
+.ask__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ask__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  gap: 24px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .ask__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ask__history h4 {
+  margin-bottom: 8px;
+}
+
+.ask__history ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.history-item {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  padding: 9px 11px;
+  font-size: var(--step--1);
+}
+
+.history-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--ink);
+  border-color: var(--accent);
+}
+
+.history-item[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.history-item__question {
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.history-item__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-2);
+}
+
+.answer {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 18px 22px;
+}
+
+.answer__question {
+  font-size: var(--step-1);
+  margin-bottom: 12px;
+}
+
+.answer__text {
+  font-family: var(--read);
+  font-size: var(--step-1);
+  line-height: 1.75;
+  max-width: 72ch;
+  white-space: pre-wrap;
+}
+
+.cite {
+  font-family: var(--ui);
+  font-size: 0.72em;
+  font-weight: 650;
+  line-height: 1;
+  vertical-align: 0.15em;
+  padding: 2px 5px;
+  margin: 0 1px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid transparent;
+}
+
+.cite:hover:not(:disabled),
+.cite[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+.claim--unsupported {
+  text-decoration: underline wavy var(--warn);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.25em;
+}
+
+.answer__provenance {
+  margin-top: 14px;
+  font-size: var(--step--1);
+  color: var(--ink-2);
+}
+
+.answer__warning {
+  margin-top: 6px;
+  font-size: var(--step--1);
+  color: var(--warn);
+}
+
+.passage {
+  margin: 16px 0 0;
+  padding: 12px 16px;
+  border-left: 4px solid var(--mark);
+  background: var(--paper);
+  border-radius: 0 6px 6px 0;
+}
+
+.passage figcaption {
+  font-size: var(--step--1);
+  overflow-wrap: anywhere;
+}
+
+.passage__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--ink-2);
+  margin-top: 2px;
+}
+
+.passage blockquote {
+  margin: 10px 0;
+  font-family: var(--read);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.excerpts {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  font-size: var(--step--1);
+}
+
+.excerpts summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.excerpts ol {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.excerpts li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.excerpts__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.excerpts__head a {
+  overflow-wrap: anywhere;
+}
+
+.excerpts__text {
+  margin-top: 4px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.uncited {
+  margin-top: 10px;
+}
+
+.uncited summary {
+  cursor: pointer;
+}
+
+.uncited__note {
+  margin: 6px 0;
+  font-size: var(--step--1);
+  color: var(--warn);
+}
+
+mark.passage-mark {
+  background: color-mix(in srgb, var(--mark) 55%, transparent);
+  box-shadow: -4px 0 0 var(--mark);
+  padding: 2px 0;
+}
