@@ -179,8 +179,10 @@ def refetch_source(source_id: uuid.UUID, session: SessionDep, blobs: BlobsDep) -
 
 
 @router.get("/sources/{source_id}", response_model=SourceDetail)
-def get_source(source_id: uuid.UUID, session: SessionDep, blobs: BlobsDep) -> SourceDetail:
-    return service.get_source_detail(session, source_id, blobs)
+def get_source(
+    source_id: uuid.UUID, request: Request, session: SessionDep, blobs: BlobsDep
+) -> SourceDetail:
+    return service.get_source_detail(session, source_id, blobs, request.app.state.index_progress)
 
 
 @router.get("/documents/{document_id}/text", response_model=DocumentText)

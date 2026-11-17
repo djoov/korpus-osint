@@ -11,10 +11,13 @@ from sqlalchemy.orm import Session, undefer
 from app.cases.service import get_case
 from app.core.errors import ApiError
 from app.jobs.models import IngestionJob
-from app.sources.models import Document, Source
+from app.rag.indexing import IndexProgress
+from app.rag.models import Chunk
+from app.sources.models import Document, IndexStatus, Source
 from app.sources.schemas import (
     DocumentRead,
     DocumentText,
+    IndexProgressRead,
     JobRead,
     SourceDetail,
     SourceStatusValue,
@@ -61,7 +64,12 @@ def list_sources(
     ids = [s.id for s in sources]
     latest: dict[uuid.UUID, str] = {}
     counts: dict[uuid.UUID, int] = {}
+    index: dict[uuid.UUID, set[str]] = {}
     if ids:
+        for sid, index_status in session.execute(
+            select(Document.source_id, Document.index_status).where(Document.source_id.in_(ids))
+        ):
+            index.setdefault(sid, set()).add(index_status)
         latest_rows = session.execute(
             select(Document.source_id, Document.parse_status)
             .where(Document.source_id.in_(ids))
@@ -80,6 +88,7 @@ def list_sources(
         SourceSummary(
             **_fields(s, SourceSummary),
             latest_parse_status=latest.get(s.id),  # type: ignore[arg-type]
+            index_status=source_index_status(index.get(s.id, set())),  # type: ignore[arg-type]
             document_count=counts.get(s.id, 0),
         )
         for s in sources
@@ -87,12 +96,25 @@ def list_sources(
     return items, total
 
 
+def source_index_status(statuses: set[str]) -> str:
+    """One index status for a source from those of its captures."""
+    for status in (IndexStatus.INDEXED, IndexStatus.INDEXING, IndexStatus.FAILED):
+        if status.value in statuses:
+            return status.value
+    return IndexStatus.NOT_INDEXED.value
+
+
 def _fields(obj: object, schema: type[BaseModel]) -> dict[str, Any]:
     """Attributes of `obj` that `schema` declares and `obj` has (computed fields excluded)."""
     return {name: getattr(obj, name) for name in schema.model_fields if hasattr(obj, name)}
 
 
-def get_source_detail(session: Session, source_id: uuid.UUID, blobs: BlobStore) -> SourceDetail:
+def get_source_detail(
+    session: Session,
+    source_id: uuid.UUID,
+    blobs: BlobStore,
+    progress: IndexProgress | None = None,
+) -> SourceDetail:
     source = session.get(Source, source_id)
     if source is None:
         raise SourceNotFound()
@@ -107,16 +129,34 @@ def get_source_detail(session: Session, source_id: uuid.UUID, blobs: BlobStore) 
         .order_by(IngestionJob.created_at.desc())
         .limit(1)
     ).first()
+    chunk_counts: dict[uuid.UUID, int] = {}
+    if documents:
+        rows = session.execute(
+            select(Chunk.document_id, func.count())
+            .where(Chunk.document_id.in_([d.id for d in documents]))
+            .group_by(Chunk.document_id)
+        )
+        chunk_counts = {document_id: n for document_id, n in rows}
     return SourceDetail(
         **_fields(source, SourceDetail),
-        documents=[_document_read(d, blobs) for d in documents],
+        documents=[
+            _document_read(d, blobs, chunk_counts.get(d.id, 0), progress) for d in documents
+        ],
         latest_job=JobRead.model_validate(job) if job else None,
     )
 
 
-def _document_read(document: Document, blobs: BlobStore) -> DocumentRead:
+def _document_read(
+    document: Document, blobs: BlobStore, chunk_count: int, progress: IndexProgress | None
+) -> DocumentRead:
+    running = progress.get(document.id) if progress else None
     return DocumentRead(
-        **_fields(document, DocumentRead), blob_available=blobs.exists(document.storage_key)
+        **_fields(document, DocumentRead),
+        blob_available=blobs.exists(document.storage_key),
+        chunk_count=chunk_count,
+        index_progress=IndexProgressRead(done=running.done, total=running.total)
+        if running
+        else None,
     )
 
 

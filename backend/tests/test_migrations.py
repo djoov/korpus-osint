@@ -80,7 +80,10 @@ def test_0003_queues_parsing_for_pending_pdfs(clean_db: Engine) -> None:
 
     with clean_db.connect() as conn:
         queued = conn.execute(
-            text("SELECT document_id FROM ingestion_job WHERE status = 'queued'")
+            text(
+                "SELECT document_id FROM ingestion_job"
+                " WHERE status = 'queued' AND kind = 'parse_document'"
+            )
         ).scalars()
         assert list(queued) == [pending]
 

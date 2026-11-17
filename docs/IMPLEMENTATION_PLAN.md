@@ -71,7 +71,9 @@ Exit criteria:
 - Duplicate handling is defined and tested.
 
 ## Phase 3 — RAG indexing
-Status: In progress
+Status: Implemented (2026-11-17)
+
+Verification: on the development data with the local Ollama and BGE-M3, documents are indexed automatically (a 3-page PDF gives one chunk per page with text; a 194-page PDF shows progress per chunk), every stored chunk is a verbatim slice linked to its document and case, chunks stay within 512 tokens, embeddings carry the model digest and 1024 dimensions checked against the column, exactly one indexing job runs at a time, and 542 backend and 56 frontend tests pass. The backfill of the 70 earlier documents was still running at the time of the commit.
 
 Design (Accepted 2026-11-17): `RAG_DESIGN.md` (spike results, chunking, embedding, storage, triggers).
 
@@ -80,7 +82,7 @@ Scope decisions: chunks never cross a PDF page; indexing starts automatically af
 | Milestone | Scope | Status |
 |---|---|---|
 | 3A | Migration (`vector` extension, `chunk`, `chunk_embedding`, `index_document` job kind), chunker, Ollama embedding adapter with response checks, settings, embedding status endpoint | Implemented (2026-11-17) |
-| 3B | `index_document` job, automatic triggers and backfill, same-text rule, API and UI (badges, chunk viewer, retry, case summary), live check | Planned |
+| 3B | `index_document` job, automatic triggers and backfill, same-text rule, API and UI (badges, chunk viewer, retry, case summary), live check | Implemented (2026-11-17) |
 
 Deliverables:
 - Text extraction.

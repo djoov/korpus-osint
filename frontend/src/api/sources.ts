@@ -4,6 +4,7 @@ export type SourceType = "web_page" | "rss_item" | "news_article" | "upload";
 export type SourceStatus = "pending" | "fetching" | "captured" | "failed";
 export type ParseStatus = "pending" | "parsed" | "empty" | "failed";
 export type JobStatus = "queued" | "running" | "succeeded" | "failed";
+export type IndexStatus = "not_indexed" | "indexing" | "indexed" | "failed";
 
 interface SourceBase {
   id: string;
@@ -26,6 +27,8 @@ interface SourceBase {
 
 export interface SourceSummary extends SourceBase {
   latest_parse_status: ParseStatus | null;
+  /** "indexed" if any capture is indexed, else "indexing" or "failed" if one is. */
+  index_status: IndexStatus;
   document_count: number;
 }
 
@@ -65,7 +68,12 @@ export interface DocumentInfo {
   text_sha256: string | null;
   language: string | null;
   page_count: number | null;
-  index_status: "not_indexed" | "indexing" | "indexed" | "failed";
+  index_status: IndexStatus;
+  /** "code: detail"; "same_text: <document id>" when an earlier capture is indexed instead. */
+  index_error: string | null;
+  chunk_count: number;
+  /** Chunks embedded so far while indexing runs. */
+  index_progress: { done: number; total: number } | null;
   blob_available: boolean;
   created_at: string;
 }
@@ -148,13 +156,14 @@ export function refetchSource(id: string): Promise<SourceDetail> {
 
 /** Sources still being worked on; their views refresh until this turns false. */
 export function isInProgress(
-  s: { status: SourceStatus; latest_parse_status?: ParseStatus | null },
+  s: { status: SourceStatus; latest_parse_status?: ParseStatus | null; index_status?: IndexStatus },
   job?: Job | null,
 ): boolean {
   return (
     s.status === "pending" ||
     s.status === "fetching" ||
     s.latest_parse_status === "pending" ||
+    s.index_status === "indexing" ||
     job?.status === "queued" ||
     job?.status === "running"
   );
@@ -165,3 +174,50 @@ export function canFetch(s: { source_type: SourceType; submitted_url: string | n
 }
 
 export const POLL_MS = 2000;
+
+export interface ChunkInfo {
+  id: string;
+  ordinal: number;
+  text: string;
+  char_start: number;
+  char_end: number;
+  page_start: number | null;
+  page_end: number | null;
+  token_count: number;
+}
+
+export interface ChunkList {
+  document_id: string;
+  items: ChunkInfo[];
+  total: number;
+  limit: number;
+  offset: number;
+  chunker: string | null;
+  model: string | null;
+  model_digest: string | null;
+}
+
+export function getChunks(
+  documentId: string,
+  offset = 0,
+  signal?: AbortSignal,
+): Promise<ChunkList> {
+  return apiRequest<ChunkList>(`/documents/${encodeURIComponent(documentId)}/chunks`, {
+    query: { limit: 100, offset },
+    signal,
+  });
+}
+
+/** Queue indexing of one capture again; answers with the updated source. */
+export function reindexDocument(documentId: string): Promise<SourceDetail> {
+  return apiRequest<SourceDetail>(`/documents/${encodeURIComponent(documentId)}/index`, {
+    method: "POST",
+  });
+}
+
+export function retryFailedIndexing(caseId: string): Promise<{ queued: number }> {
+  return apiRequest<{ queued: number }>(
+    `/cases/${encodeURIComponent(caseId)}/index/retry-failed`,
+    { method: "POST" },
+  );
+}

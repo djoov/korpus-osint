@@ -56,6 +56,31 @@ const PROBLEMS: Record<string, Problem> = {
   abandoned: { title: "Processing stopped repeatedly and was abandoned", hint: "Try again." },
   internal_error: { title: "Korpus hit an internal error", hint: "Check the backend log." },
   no_handler: { title: "This kind of work is not supported by this version" },
+  // Indexing for search (RAG_DESIGN.md §5)
+  ollama_unavailable: {
+    title: "Ollama is not reachable",
+    hint: "Start Ollama on this computer. Korpus retries by itself.",
+  },
+  ollama_not_local: {
+    title: "Ollama is configured on another machine",
+    hint: "Case text would leave this computer. Use a local Ollama, or allow it explicitly with KORPUS_OLLAMA_ALLOW_REMOTE.",
+  },
+  model_missing: { title: "The embedding model is not installed", hint: "Run: ollama pull bge-m3" },
+  model_not_embedding: {
+    title: "The configured model cannot index text",
+    hint: "Set KORPUS_EMBEDDING_MODEL to an embedding model such as bge-m3.",
+  },
+  dimension_mismatch: {
+    title: "The model's vectors do not fit the database",
+    hint: "KORPUS_EMBEDDING_DIMENSION, the model, and the database column must agree.",
+  },
+  embedding_invalid: { title: "Ollama returned an unusable answer" },
+  ollama_rejected: { title: "Ollama refused the request" },
+  input_too_long: { title: "A piece of text is too long for the model" },
+  chunk_too_long: { title: "A piece of text could not be split small enough for the model" },
+  text_missing: { title: "There is no extracted text to index" },
+  lease_lost: { title: "Indexing was interrupted", hint: "Try again." },
+  schema_missing: { title: "The database is not up to date", hint: "Run: uv run alembic upgrade head" },
 };
 
 export function describeProblem(code: string): Problem {

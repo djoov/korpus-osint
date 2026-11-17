@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 
 import { type Case, type CaseFields, archiveCase, getCase, reopenCase, updateCase } from "../api/cases";
 import { ApiError } from "../api/client";
+import { type EmbeddingStatus, getEmbeddingStatus } from "../api/system";
 import { AddMaterial, type MaterialKind } from "../components/AddMaterial";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { CaseForm } from "../components/CaseForm";
@@ -10,8 +11,27 @@ import { ErrorMessage } from "../components/ErrorMessage";
 import { FeedsSection } from "../components/FeedsSection";
 import { SourcesSection } from "../components/SourcesSection";
 import { formatDateTime, formatRelative } from "../format";
+import { describeProblem } from "../problems";
 
 type Tab = "sources" | "feeds";
+
+/** Shown only when documents cannot be indexed now; reading still works. */
+function IndexingPaused({ status }: { status: EmbeddingStatus | null }) {
+  if (!status || status.ready !== false || !Array.isArray(status.problems)) return null;
+  const [first] = status.problems;
+  if (!first) return null;
+  const { title, hint } = describeProblem(first.code);
+  return (
+    <div className="problem problem--warn" role="status">
+      <p className="problem__title">Indexing for search is paused: {title}</p>
+      <p className="problem__detail">{first.message}</p>
+      {hint && <p className="problem__hint">{hint}</p>}
+      <p className="problem__hint">
+        Sources are still collected and readable; they are indexed once this is fixed.
+      </p>
+    </div>
+  );
+}
 
 function CaseBrief({ kase, onEdit }: { kase: Case; onEdit?: () => void }) {
   const fields = [
@@ -55,6 +75,13 @@ export function CaseDetailPage() {
   const [sourceCount, setSourceCount] = useState<number | null>(null);
   const [feedCount, setFeedCount] = useState<number | null>(null);
   const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
+  const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getEmbeddingStatus(controller.signal).then(setEmbedding, () => setEmbedding(null));
+    return () => controller.abort();
+  }, [refreshKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -168,6 +195,7 @@ export function CaseDetailPage() {
         <CaseBrief kase={kase} onEdit={archived ? undefined : () => setEditing(true)} />
       )}
 
+      {!archived && <IndexingPaused status={embedding} />}
       {!archived && <AddMaterial caseId={kase.id} onAdded={handleAdded} />}
 
       <div className="tabs" role="tablist" aria-label="Case material">

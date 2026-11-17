@@ -24,6 +24,7 @@ from app.storage.blobs import LocalBlobStore
 from tests.conftest import BASE_URL
 from tests.factories import make_case, make_document, make_source
 from tests.http_mock import Routes, make_fetcher
+from tests.indexing_stub import SkipIndexing
 from tests.pdf_builder import make_pdf
 
 PDF_BYTES = make_pdf(
@@ -50,6 +51,7 @@ def run_jobs(
         {
             "fetch_source": FetchSourceHandler(fetcher, blobs),
             "parse_document": ParseDocumentHandler(blobs),
+            "index_document": SkipIndexing(),
         },
         threads=0,
     )
@@ -109,7 +111,7 @@ def test_pdf_upload_is_parsed_with_pages_and_metadata(
     case = make_case(db_session)
     source_id = _upload(db_client, case.id).json()["source"]["id"]
 
-    assert run_jobs() == 1
+    assert run_jobs() == 2  # parse_document, then the index_document it queued
 
     source = db_client.get(f"/api/sources/{source_id}").json()
     assert source["title"] == "Laporan Audit Banjir"
@@ -419,13 +421,13 @@ def test_pdf_by_url_is_parsed_by_the_parse_job(
         "id"
     ]
 
-    assert run_jobs() == 2  # fetch_source, then parse_document
+    assert run_jobs() == 3  # fetch_source, parse_document, index_document
 
     source = db_client.get(f"/api/sources/{source_id}").json()
     assert source["source_type"] == "web_page"  # DATA_MODEL.md §5.9 d
     assert source["status"] == "captured"
     assert source["title"] == "Laporan Audit Banjir"
-    assert source["latest_job"]["kind"] == "parse_document"
+    assert source["latest_job"]["kind"] == "index_document"
     [doc] = source["documents"]
     assert (doc["parse_status"], doc["page_count"], doc["http_status"]) == ("parsed", 2, 200)
 

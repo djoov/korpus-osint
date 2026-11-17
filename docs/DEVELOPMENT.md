@@ -97,6 +97,9 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/health` | Liveness. Does not check the database or Ollama. |
+| GET | `/api/documents/{id}/chunks?limit&offset` | The chunks of one capture, in order, verbatim, with model and chunker. |
+| POST | `/api/documents/{id}/index` | Queue indexing of one capture again (`202`). `409 index_in_progress` or `409 text_missing`. |
+| POST | `/api/cases/{id}/index/retry-failed` | Queue indexing again for every capture in the case whose indexing failed; answers `{"queued": n}`. |
 | GET | `/api/system/embedding` | Whether documents can be indexed: Ollama reachable, model installed and its digest, dimension as configured / declared by the model / held by the database column; `problems` explains anything missing. Does not load the model. |
 | POST | `/api/cases` | Create a case. |
 | GET | `/api/cases?status=active\|archived\|all&limit&offset` | List cases, most recently updated first. |
@@ -157,11 +160,13 @@ uv run alembic downgrade -1            # undo the last migration
 - **Original files** (uploads, fetched pages) live in `KORPUS_STORAGE_DIR` (default `data/storage`), named by their SHA-256 (ADR-0005). A backup needs both this folder and the database. If a file goes missing, the source page shows "Original file missing".
 - **Background jobs** run in worker threads inside the backend process (ADR-0006). Jobs are rows in `ingestion_job`, so they survive restarts; a job interrupted by a crash is picked up again after its 5-minute lease expires.
 - Inspect the queue: `SELECT kind, status, attempts, error_code, next_attempt_at FROM ingestion_job ORDER BY created_at DESC LIMIT 20;`
-- Handlers exist for `fetch_source`, `parse_document`, and `poll_feed`. A job of any other kind fails with `no_handler`. All fetching jobs share one fetcher, so the one-request-per-second-per-host limit covers feed polls and article fetches together.
+- Handlers exist for `fetch_source`, `parse_document`, `poll_feed`, and `index_document`. A job of any other kind fails with `no_handler`. Only one `index_document` job runs at a time, so the other worker thread keeps fetching and parsing while a document is indexed. All fetching jobs share one fetcher, so the one-request-per-second-per-host limit covers feed polls and article fetches together.
 - PDF parsing takes turns across worker threads (PDFium is not thread-safe). A 194-page, 2.8 MB PDF parses in about one second.
 
 ### Embeddings (Ollama)
 Indexing (Phase 3) sends chunk text to Ollama at `KORPUS_OLLAMA_URL`, which must be a loopback address unless `KORPUS_OLLAMA_ALLOW_REMOTE=true`. Check readiness with `GET /api/system/embedding`. The first request after Ollama loads the model takes up to a minute (`KORPUS_OLLAMA_TIMEOUT_S` covers it).
+
+Every capture with extracted text is indexed automatically, one document at a time, at roughly one second per chunk (a long web page has 40 to 60 chunks). If Ollama is off, sources are still collected and readable, the case page says indexing is paused, and failed captures can be queued again with **Retry failed indexing**. Inspect the index: `SELECT index_status, count(*) FROM document GROUP BY 1;`
 
 ## Tests and checks
 
@@ -208,6 +213,8 @@ What is covered:
 - Ollama adapter: request shape (`truncate: false`, one input), response checks (count, dimension, non-numbers, booleans, NaN, token count, non-JSON, size limit), status-code mapping, transient connection errors and timeouts, serialized calls across threads, loopback rule (refused before connecting, allowed explicitly), model lookup without loading; settings validation of the Ollama URL; real-Ollama integration test.
 - RAG schema: vectors round-trip and rank by cosine distance, wrong dimension refused, chunk checks (offsets match text, pages, token count), unique ordinal, embeddings deleted with their chunk, `index_document` job targets; migration `0005` downgrade.
 - `GET /api/system/embedding`: ready, Ollama down, model missing, dimension mismatch with model or column, generation model configured.
+- Indexing: verbatim chunks with embeddings and digest, PDF pages, splitting over the token limit and over the model context, same-text rule, all or nothing on failure, transient retry and permanent failure, re-indexing replaces chunks, dimension mismatch, missing text, lease extension and lost lease, queued once, one index job at a time (and claims waiting on the advisory lock), API (status per capture and source, chunk paging, retry, retry-failed per case), Fetch again not blocked by indexing; migration `0006` backfill order and downgrade.
+- Frontend indexing: status through Indexing to Indexed in the list, indexed count and Retry failed indexing, chunk view with paging, progress while indexing with Fetch again still available, failure reason and Retry indexing, same-text explanation, paused notice on the case page.
 - Frontend interface: source search and status filters with counts, "Add material" switching and file drop (one file at a time), case page tabs with counts and a hidden inactive panel, breadcrumb with the case name, "Open original" link attributes, find-in-text (literal matching, current mark, next and Enter, no matches), plain-language error codes and job kinds, relative times, http(s)-only links.
 - Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), Feeds (add, refused address, duplicate, Poll now, refresh of the sources list when a poll ends, failure reason, read-only when archived), polling that stops when work (including text extraction) is done, Retry and Fetch again.
 

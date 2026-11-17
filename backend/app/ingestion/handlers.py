@@ -24,6 +24,7 @@ from app.ingestion.urls import host_of
 from app.jobs import queue
 from app.jobs.models import JobKind
 from app.jobs.queue import ClaimedJob, JobError
+from app.rag.indexing import enqueue_indexing
 from app.sources.models import Document, ParseStatus, Source, SourceStatus
 from app.storage.blobs import BlobStore
 
@@ -71,7 +72,11 @@ def fill_metadata(source: Source, extraction: Extraction) -> None:
 
 
 def _record_extraction(
-    document: Document, source: Source, extract: Callable[[], Extraction], log: dict
+    session: Session,
+    document: Document,
+    source: Source,
+    extract: Callable[[], Extraction],
+    log: dict,
 ) -> None:
     try:
         extraction = extract()
@@ -82,6 +87,9 @@ def _record_extraction(
         return
     apply_extraction(document, extraction)
     fill_metadata(source, extraction)
+    if document.parse_status == ParseStatus.PARSED.value:
+        session.flush()  # assigns document.id for the job
+        enqueue_indexing(session, document)  # committed with the extraction
     logger.info(
         "extraction completed",
         extra=log
@@ -137,6 +145,7 @@ class FetchSourceHandler:
             )
         else:
             _record_extraction(
+                session,
                 document,
                 source,
                 lambda: extract_bytes(result.content_type, result.body, result.charset),
@@ -201,6 +210,7 @@ class ParseDocumentHandler:
         }
         data = self._read(document)
         _record_extraction(
+            session,
             document,
             source,
             lambda: extract_bytes(document.content_type, data, max_pdf_pages=self._max_pdf_pages),

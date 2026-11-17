@@ -132,7 +132,7 @@ Constraint: `UNIQUE (case_id, canonical_url)` where `canonical_url` is not null.
 | `language` | text, null | detected language code, if detection is added |
 | `page_count` | int, null | PDFs |
 | `index_status` | text | `not_indexed` \| `indexing` \| `indexed` \| `failed` |
-| `index_error` | text, null | |
+| `index_error` | text, null | `code: detail` of the last failure, or `same_text: <document id>` when an earlier capture with the same text is indexed instead (`RAG_DESIGN.md` §5) |
 | `created_at`, `updated_at` | timestamptz | |
 
 `content_sha256` is not unique: two captures with identical bytes are both kept as history. File storage can be content-addressed by this hash so identical bytes are stored once.

@@ -28,6 +28,7 @@ const summary: SourceSummary = {
   created_at: "2026-11-11T10:00:00Z",
   updated_at: "2026-11-11T10:00:00Z",
   latest_parse_status: null,
+  index_status: "not_indexed",
   document_count: 0,
 };
 

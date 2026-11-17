@@ -4,6 +4,17 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — Phase 3, Milestone 3B (indexing)
+- `index_document` job: chunks the extracted text, embeds each chunk with BGE-M3, splits chunks over 512 tokens until they fit, and writes chunks and embeddings in the job's own transaction (all or nothing). Same-text rule for refetches; lease extension; progress while it runs.
+- Indexing is queued automatically after text extraction; migration `0006` queues documents extracted earlier.
+- Only one indexing job runs at a time, and claims are serialized with an advisory lock, so fetching and parsing keep a worker thread (ADR-0006 amendment).
+- API: `index_status` per source, `index_error`, `chunk_count`, and `index_progress` per capture; `GET /api/documents/{id}/chunks`; `POST /api/documents/{id}/index`; `POST /api/cases/{id}/index/retry-failed`.
+- UI: Indexing and Indexed states in the sources list, "Indexed for search: X of Y" with Retry failed indexing, a Search index block and a Text / Chunks switch on the source page, and a notice when indexing is paused.
+
+### Fixed — found while building 3B
+- Retry and Fetch again were refused while any job of the source was active; indexing no longer blocks them.
+- The live check started two indexing jobs at once when both worker threads claimed together; claims now take turns.
+
 ### Changed — web interface usability
 - Case page: one "Add material" panel (web page, file with drag and drop, feed) instead of three stacked forms; sources and feeds as tabs with counts; case objective, scope, and description shown only when set, with a prompt to add them.
 - Sources list: search by title, publisher, or address; status filters with counts (text ready, in progress, needs attention); one combined status per source; failures in plain language; relative times with the exact time on hover.

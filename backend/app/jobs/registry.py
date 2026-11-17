@@ -9,6 +9,8 @@ from app.ingestion.handlers import FetchSourceHandler, ParseDocumentHandler
 from app.ingestion.robots import RobotsCache
 from app.jobs.models import JobKind
 from app.jobs.worker import JobHandler
+from app.rag.embeddings import EmbeddingProvider
+from app.rag.indexing import IndexDocumentHandler, IndexProgress
 from app.storage.blobs import BlobStore
 
 
@@ -27,7 +29,12 @@ def build_fetcher(settings: Settings) -> SafeFetcher:
     return fetcher
 
 
-def build_handlers(settings: Settings, blobs: BlobStore) -> Mapping[str, JobHandler]:
+def build_handlers(
+    settings: Settings,
+    blobs: BlobStore,
+    embeddings: EmbeddingProvider,
+    progress: IndexProgress,
+) -> Mapping[str, JobHandler]:
     # One fetcher for every kind, so the per-host politeness delay and the robots.txt
     # cache are shared between article fetches and feed polls.
     fetcher = build_fetcher(settings)
@@ -35,4 +42,5 @@ def build_handlers(settings: Settings, blobs: BlobStore) -> Mapping[str, JobHand
         JobKind.FETCH_SOURCE.value: FetchSourceHandler(fetcher, blobs),
         JobKind.PARSE_DOCUMENT.value: ParseDocumentHandler(blobs, settings.parse_max_pdf_pages),
         JobKind.POLL_FEED.value: PollFeedHandler(fetcher, settings.feed_max_entries_per_poll),
+        JobKind.INDEX_DOCUMENT.value: IndexDocumentHandler(embeddings, progress),
     }

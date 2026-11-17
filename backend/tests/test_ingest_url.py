@@ -17,6 +17,7 @@ from app.jobs.worker import Worker
 from app.storage.blobs import LocalBlobStore
 from tests.factories import make_case
 from tests.http_mock import ARTICLE_HTML, Routes, html, make_fetcher
+from tests.indexing_stub import SkipIndexing
 
 URL = "https://news.example.org/berita/anggaran-banjir"
 ROBOTS = "https://news.example.org/robots.txt"
@@ -35,7 +36,9 @@ def run_jobs(
     fetcher = make_fetcher(routes)
     fetcher.robots = RobotsCache(fetcher)
     worker = Worker(
-        session_factory, {"fetch_source": FetchSourceHandler(fetcher, blobs)}, threads=0
+        session_factory,
+        {"fetch_source": FetchSourceHandler(fetcher, blobs), "index_document": SkipIndexing()},
+        threads=0,
     )
 
     def run() -> int:
@@ -160,10 +163,11 @@ def test_worker_captures_page_text_and_provenance(
     case = make_case(db_session)
     source_id = _submit(db_client, case.id)["source"]["id"]
 
-    assert run_jobs() == 1
+    assert run_jobs() == 2  # fetch_source, then the index_document it queued
 
     source = db_client.get(f"/api/sources/{source_id}").json()
     assert source["status"] == "captured"
+    assert source["documents"][0]["index_status"] == "indexing"  # the stub leaves it queued
     assert source["error_code"] is None
     assert source["final_url"] == URL
     assert source["title"] and "Anggaran banjir 2025" in source["title"]
@@ -266,7 +270,11 @@ def test_transient_failure_stays_pending_and_is_retried_later(
     run_jobs()
     done = db_client.get(f"/api/sources/{source_id}").json()
     assert (done["status"], done["error_code"]) == ("captured", None)
-    assert done["latest_job"]["attempts"] == 2
+    fetch = db_session.scalars(
+        select(IngestionJob).where(IngestionJob.kind == "fetch_source")
+    ).one()
+    db_session.refresh(fetch)
+    assert (fetch.status, fetch.attempts) == ("succeeded", 2)
 
 
 def test_robots_disallow_fails_without_fetching_the_page(

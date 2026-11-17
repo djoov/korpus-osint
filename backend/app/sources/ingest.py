@@ -104,6 +104,8 @@ def _load_for_capture(session: Session, source_id: uuid.UUID) -> Source:
     active = session.scalar(
         select(IngestionJob.id).where(
             IngestionJob.source_id == source_id,
+            # Indexing a capture does not block taking a new one.
+            IngestionJob.kind.in_([JobKind.FETCH_SOURCE.value, JobKind.PARSE_DOCUMENT.value]),
             IngestionJob.status.in_([JobStatus.QUEUED.value, JobStatus.RUNNING.value]),
         )
     )

@@ -45,3 +45,6 @@ Index on `(status, next_attempt_at)`. A `CHECK` ensures the target columns match
 - CPU-heavy parsing runs in the API process's threads. A pathological PDF can slow API responses; the size and page limits bound this. If it becomes a problem, the worker moves to its own process.
 - With `uvicorn --reload`, the worker restarts on code changes; leases make that safe.
 - Finished jobs accumulate. A cleanup of succeeded jobs older than 30 days is added when it matters.
+
+## Amendment (2026-11-17, Phase 3B)
+Some job kinds run one at a time across all workers (`SERIAL_KINDS`, currently `index_document`): a job of such a kind is not claimed while another holds a live lease. Every claim first takes a transaction-level advisory lock (`pg_advisory_xact_lock`), so concurrent claims see each other's commits; a claim lasts milliseconds. Reason and measurements: `RAG_DESIGN.md` §5.

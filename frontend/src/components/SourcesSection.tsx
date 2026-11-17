@@ -1,7 +1,14 @@
 import { useCallback, useDeferredValue, useEffect, useState } from "react";
 import { Link } from "react-router";
 
-import { POLL_MS, type SourceList, isInProgress, listSources, sourceLabel } from "../api/sources";
+import {
+  POLL_MS,
+  type SourceList,
+  isInProgress,
+  listSources,
+  retryFailedIndexing,
+  sourceLabel,
+} from "../api/sources";
 import { formatDateTime, formatRelative, hostOf, plural } from "../format";
 import { describeProblem } from "../problems";
 import { type StateGroup, originTag, sourceState } from "../sourceState";
@@ -9,7 +16,7 @@ import { ErrorMessage } from "./ErrorMessage";
 import { Badge } from "./StatusBadge";
 
 const GROUPS: { group: StateGroup; label: string }[] = [
-  { group: "ready", label: "Text ready" },
+  { group: "ready", label: "Ready" },
   { group: "working", label: "In progress" },
   { group: "attention", label: "Needs attention" },
 ];
@@ -29,6 +36,8 @@ export function SourcesSection({ caseId, archived, refreshKey = 0, onCount }: Pr
   const [version, setVersion] = useState(0);
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<StateGroup | "all">("all");
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<unknown>(null);
   const deferredQuery = useDeferredValue(query);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
@@ -76,6 +85,21 @@ export function SourcesSection({ caseId, archived, refreshKey = 0, onCount }: Pr
     );
   }
 
+  async function handleRetryIndexing() {
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      await retryFailedIndexing(caseId);
+      reload();
+    } catch (e) {
+      setRetryError(e);
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  const indexed = data.items.filter((s) => s.index_status === "indexed").length;
+  const indexFailed = data.items.filter((s) => s.index_status === "failed").length;
   const counts = { ready: 0, working: 0, attention: 0 };
   const rows = data.items.map((s) => {
     const state = sourceState(s);
@@ -120,6 +144,17 @@ export function SourcesSection({ caseId, archived, refreshKey = 0, onCount }: Pr
           ))}
         </div>
       </div>
+      <div className="index-summary">
+        <span>
+          Indexed for search: {indexed} of {plural(data.items.length, "source")}
+        </span>
+        {indexFailed > 0 && !archived && (
+          <button type="button" className="quiet" disabled={retrying} onClick={handleRetryIndexing}>
+            {retrying ? "Queueing…" : `Retry failed indexing (${indexFailed})`}
+          </button>
+        )}
+      </div>
+      <ErrorMessage error={retryError} />
       {busy && <p className="live-note">Some sources are still being processed. This list updates by itself.</p>}
 
       {visible.length === 0 ? (

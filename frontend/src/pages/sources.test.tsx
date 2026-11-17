@@ -27,6 +27,7 @@ const summary: SourceSummary = {
   created_at: "2026-11-10T10:00:00Z",
   updated_at: "2026-11-10T10:00:00Z",
   latest_parse_status: "parsed",
+  index_status: "not_indexed",
   document_count: 1,
 };
 
@@ -46,6 +47,9 @@ const doc: DocumentInfo = {
   language: null,
   page_count: 2,
   index_status: "not_indexed",
+  index_error: null,
+  chunk_count: 0,
+  index_progress: null,
   blob_available: true,
   created_at: "2026-11-10T10:00:00Z",
 };

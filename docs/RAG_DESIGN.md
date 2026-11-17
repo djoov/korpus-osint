@@ -66,8 +66,11 @@ Ollama is a local service configured by the operator, not a user-supplied URL, s
 - **Automatic:** extraction queues an `index_document` job (new job kind; `ingestion_job` CHECK extended as ADR-0006 foresaw). A data migration queues jobs for documents already parsed in Phase 2.
 - **One current capture per source.** A source can have several captures (refetches). If a new capture's `text_sha256` equals the text already indexed for that source, it is not indexed again (`index_status = not_indexed`, reason shown: same text as an earlier capture). Retrieval (Phase 4) uses the latest indexed capture of each source; earlier captures keep their chunks, because answers may already cite them.
 - **All or nothing:** chunks and embeddings for a document are computed first, then written in one transaction. A failed or interrupted job leaves no partial index. Re-running replaces the document's chunks.
-- Status lives on `document.index_status` (`not_indexed` → `indexing` → `indexed` | `failed`) and `index_error`.
-- Long jobs extend their lease between chunks (ADR-0006).
+- Status lives on `document.index_status` (`not_indexed` → `indexing` → `indexed` | `failed`) and `index_error`. `indexing` means queued or running; while a transient failure waits for its retry the document stays `indexing` and `index_error` says why. `index_error` is `code: detail`, or `same_text: <document id>` for the same-text rule.
+- Long jobs extend their lease every minute (ADR-0006). The chunks embedded so far are kept in process memory and shown by the API while the job runs; the worker runs in the API process, so no column is needed.
+- **One indexing job at a time.** A second one would only wait for the model and hold a worker thread that fetches and parsing need (a backfill keeps the model busy for half an hour or more). The queue does not claim an `index_document` job while another holds a live lease; claims take turns on a PostgreSQL advisory lock so two workers starting together cannot both take one (the live check caught exactly that).
+- Indexing does not block collecting: Retry and Fetch again check only `fetch_source` and `parse_document` jobs.
+- Migration `0006` (data only) queued the documents extracted before 3B, oldest capture first.
 
 ### Errors
 | Code | Meaning | Retried |
@@ -80,12 +83,15 @@ Ollama is a local service configured by the operator, not a user-supplied URL, s
 | `ollama_rejected` | any other refusal or an unexpected response format | no |
 | `dimension_mismatch`, `embedding_invalid` | response does not match the configuration | no |
 | `text_missing` | the document has no extracted text | no |
+| `chunk_too_long` | a piece over the token limit cannot be split further (fewer than two characters) | no |
+| `lease_lost` | another worker took the job over after its lease expired; nothing is written | no |
 
-A user can retry a failed index from the source page.
+A user can retry a failed index from the source page (`POST /api/documents/{id}/index`), or every failed capture of a case at once (`POST /api/cases/{id}/index/retry-failed`), which matters when Ollama was down during a backfill.
 
 ## 6. Interface
-- Source page, per capture: index badge (`Indexing…`, `Indexed · 12 chunks`, `Not indexed: same text as an earlier capture`, `Index failed: …`), **Retry indexing**, and **Show chunks** (ordinal, page, token count, verbatim text) so the reviewer sees exactly what retrieval will see.
-- Case page: "Indexed: X of Y sources".
+- Source page, per capture (3B): a "Search index" block (Indexed with the chunk count, Waiting to index, Indexing with a progress bar, Indexing failed with the reason, or Not indexed because an earlier capture with the same text is indexed), **Retry indexing**, and a Text / Chunks switch. The chunk view (`GET /api/documents/{id}/chunks`, 100 per page) shows ordinal, page, token count, character range, and verbatim text, with the model and chunker, so the reviewer sees exactly what retrieval will see.
+- Sources list: one status per source runs through Indexing to Indexed; "Indexed for search: X of Y sources" and **Retry failed indexing**.
+- Case page: "Indexing for search is paused" with the reason and what to do whenever `GET /api/system/embedding` is not ready; sources are still collected and readable.
 - `GET /api/system/embedding` (3A): `ready`, Ollama URL, installed model name and digest, and the dimension as configured, as declared by the model, as the database column holds it, and as last returned by a real embedding in this process; `problems` lists codes and messages (`ollama_unavailable`, `model_missing`, `model_not_embedding`, `dimension_mismatch`, `schema_missing`, …). It never loads the model, so it answers quickly. The UI warns when indexing cannot run (3B).
 - Logs: document id, chunk count, token totals, duration, model, digest. Never chunk text.
 

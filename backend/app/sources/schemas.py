@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 SourceTypeValue = Literal["web_page", "rss_item", "news_article", "upload"]
 SourceStatusValue = Literal["pending", "fetching", "captured", "failed"]
 ParseStatusValue = Literal["pending", "parsed", "empty", "failed"]
+IndexStatusValue = Literal["not_indexed", "indexing", "indexed", "failed"]
 
 
 class JobRead(BaseModel):
@@ -25,6 +26,11 @@ class JobRead(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+class IndexProgressRead(BaseModel):
+    done: int
+    total: int
 
 
 class DocumentRead(BaseModel):
@@ -46,7 +52,15 @@ class DocumentRead(BaseModel):
     text_sha256: str | None
     language: str | None
     page_count: int | None
-    index_status: Literal["not_indexed", "indexing", "indexed", "failed"]
+    index_status: IndexStatusValue
+    index_error: str | None = Field(
+        description="`code: detail` of the last indexing failure, or `same_text: <document id>` "
+        "when an earlier capture with the same text is indexed instead."
+    )
+    chunk_count: int
+    index_progress: IndexProgressRead | None = Field(
+        description="Chunks embedded so far while an indexing job runs."
+    )
     blob_available: bool
     created_at: datetime
 
@@ -73,6 +87,10 @@ class _SourceBase(BaseModel):
 
 class SourceSummary(_SourceBase):
     latest_parse_status: ParseStatusValue | None
+    index_status: IndexStatusValue = Field(
+        description="`indexed` if any capture is indexed, else `indexing` or `failed` if one "
+        "is, else `not_indexed`."
+    )
     document_count: int
 
 

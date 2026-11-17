@@ -30,6 +30,7 @@ function source(id: string, fields: Partial<SourceSummary>): SourceSummary {
     created_at: "2026-11-11T10:00:00Z",
     updated_at: "2026-11-11T10:00:00Z",
     latest_parse_status: "parsed",
+    index_status: "not_indexed",
     document_count: 1,
     ...fields,
   };
@@ -61,7 +62,7 @@ describe("Sources list", () => {
 
     fireEvent.click(within(filters).getByRole("button", { name: "In progress 1" }));
     expect(titles()).toEqual(["Sedang diambil"]);
-    fireEvent.click(within(filters).getByRole("button", { name: "Text ready 2" }));
+    fireEvent.click(within(filters).getByRole("button", { name: "Ready 2" }));
     expect(titles()).toEqual(["Audit banjir 2025", "Rapat anggaran"]);
   });
 
@@ -183,6 +184,9 @@ describe("Source page", () => {
         language: null,
         page_count: null,
         index_status: "not_indexed",
+        index_error: null,
+        chunk_count: 0,
+        index_progress: null,
         blob_available: true,
         created_at: "2026-11-11T10:00:00Z",
       },

@@ -11,10 +11,12 @@ import {
   getSource,
   isInProgress,
   refetchSource,
+  reindexDocument,
   retrySource,
   sourceLabel,
 } from "../api/sources";
 import { Breadcrumbs } from "../components/Breadcrumbs";
+import { ChunkViewer } from "../components/ChunkViewer";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { ProblemNote } from "../components/ProblemNote";
 import { Badge, JobStatusBadge, ParseStatusBadge } from "../components/StatusBadge";
@@ -111,6 +113,78 @@ function CaptureList({
   );
 }
 
+function sameText(doc: DocumentInfo): boolean {
+  return doc.index_error?.startsWith("same_text") ?? false;
+}
+
+/** Code and detail from "code: detail". */
+function splitError(text: string): { code: string; detail: string | null } {
+  const at = text.indexOf(": ");
+  return at < 0 ? { code: text, detail: null } : { code: text.slice(0, at), detail: text.slice(at + 2) };
+}
+
+function IndexBlock({
+  doc,
+  busy,
+  onRetry,
+}: {
+  doc: DocumentInfo;
+  busy: boolean;
+  onRetry: () => void;
+}) {
+  if (doc.parse_status !== "parsed") return null;
+  const error = doc.index_error && !sameText(doc) ? splitError(doc.index_error) : null;
+  const progress = doc.index_progress;
+  const canRetry =
+    doc.index_status === "failed" || (doc.index_status === "not_indexed" && !sameText(doc));
+  return (
+    <div className="tag__block">
+      <h4>Search index</h4>
+      {doc.index_status === "indexed" && (
+        <p>
+          <Badge label="Indexed" tone="ok" /> {doc.chunk_count} chunks
+        </p>
+      )}
+      {doc.index_status === "indexing" && (
+        <>
+          <p>
+            <Badge label={progress ? "Indexing" : "Waiting to index"} tone="busy" />
+          </p>
+          {progress && (
+            <>
+              <progress className="progress" max={progress.total} value={progress.done} />
+              <p className="meta">
+                {progress.done} of {progress.total} chunks embedded
+              </p>
+            </>
+          )}
+          {error && <ProblemNote code={error.code} detail={error.detail} lead="Retrying" tone="warn" />}
+        </>
+      )}
+      {doc.index_status === "failed" && (
+        <>
+          <p>
+            <Badge label="Indexing failed" tone="bad" />
+          </p>
+          {error && <ProblemNote code={error.code} detail={error.detail} />}
+        </>
+      )}
+      {doc.index_status === "not_indexed" && (
+        <p className="meta">
+          {sameText(doc)
+            ? "Not indexed: an earlier capture with the same text is indexed instead."
+            : "Not indexed yet."}
+        </p>
+      )}
+      {canRetry && (
+        <button type="button" className="secondary" disabled={busy} onClick={onRetry}>
+          {doc.index_status === "failed" ? "Retry indexing" : "Index now"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function TechnicalDetails({ source, doc }: { source: SourceDetail; doc: DocumentInfo | null }) {
   return (
     <details className="technical">
@@ -153,6 +227,7 @@ export function SourceDetailPage() {
   const [actionError, setActionError] = useState<unknown>(null);
   const [acting, setActing] = useState(false);
   const [chosenDoc, setChosenDoc] = useState<string | null>(null);
+  const [view, setView] = useState<"text" | "chunks">("text");
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
@@ -179,7 +254,15 @@ export function SourceDetailPage() {
     return () => controller.abort();
   }, [sourceId, version]);
 
-  const working = source ? isInProgress(source, source.latest_job) : false;
+  // Collection work blocks Retry and Fetch again; indexing does not, but both refresh the page.
+  const capturing = source
+    ? isInProgress(
+        { status: source.status, latest_parse_status: source.documents[0]?.parse_status ?? null },
+        source.latest_job?.kind === "index_document" ? null : source.latest_job,
+      )
+    : false;
+  const indexing = source?.documents.some((d) => d.index_status === "indexing") ?? false;
+  const working = capturing || indexing;
   useEffect(() => {
     if (!working) return;
     const timer = setTimeout(() => setVersion((v) => v + 1), POLL_MS);
@@ -231,6 +314,13 @@ export function SourceDetailPage() {
   const state = sourceState({
     status: source.status,
     latest_parse_status: docs[0]?.parse_status ?? null,
+    index_status: docs.some((d) => d.index_status === "indexed")
+      ? "indexed"
+      : docs.some((d) => d.index_status === "indexing")
+        ? "indexing"
+        : docs.some((d) => d.index_status === "failed")
+          ? "failed"
+          : "not_indexed",
   });
   const original = safeHttpUrl(source.final_url ?? source.submitted_url);
 
@@ -249,7 +339,7 @@ export function SourceDetailPage() {
             </a>
           )}
           {canFetch(source) && source.status === "failed" && (
-            <button type="button" disabled={acting || working} onClick={() => act(retrySource)}>
+            <button type="button" disabled={acting || capturing} onClick={() => act(retrySource)}>
               Retry
             </button>
           )}
@@ -257,7 +347,7 @@ export function SourceDetailPage() {
             <button
               type="button"
               className="secondary"
-              disabled={acting || working}
+              disabled={acting || capturing}
               onClick={() => act(refetchSource)}
             >
               Fetch again
@@ -265,7 +355,11 @@ export function SourceDetailPage() {
           )}
         </div>
       </header>
-      {working && <p className="live-note">Working on it… this page updates automatically.</p>}
+      {working && (
+        <p className="live-note">
+          {capturing ? "Working on it…" : "Indexing for search…"} this page updates automatically.
+        </p>
+      )}
 
       {source.error_code && (
         <ProblemNote
@@ -282,7 +376,27 @@ export function SourceDetailPage() {
           {doc === null ? (
             <p className="reader-note">Nothing collected yet.</p>
           ) : doc.parse_status === "parsed" ? (
-            <TextViewer documentId={doc.id} />
+            <>
+              {doc.chunk_count > 0 && (
+                <div className="segmented view-switch" role="group" aria-label="Show">
+                  <button type="button" aria-pressed={view === "text"} onClick={() => setView("text")}>
+                    Text
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={view === "chunks"}
+                    onClick={() => setView("chunks")}
+                  >
+                    Chunks ({doc.chunk_count})
+                  </button>
+                </div>
+              )}
+              {view === "chunks" && doc.chunk_count > 0 ? (
+                <ChunkViewer documentId={doc.id} />
+              ) : (
+                <TextViewer documentId={doc.id} />
+              )}
+            </>
           ) : (
             <TextStatus doc={doc} />
           )}
@@ -331,10 +445,20 @@ export function SourceDetailPage() {
                   <>, next try {formatDateTime(job.next_attempt_at)}</>
                 )}
               </p>
-              {job.error_code && job.error_code !== source.error_code && (
+              {job.error_code &&
+                job.error_code !== source.error_code &&
+                job.kind !== "index_document" && (
                 <ProblemNote code={job.error_code} detail={job.error_detail} tone="warn" />
               )}
             </div>
+          )}
+
+          {doc && (
+            <IndexBlock
+              doc={doc}
+              busy={acting}
+              onRetry={() => act(() => reindexDocument(doc.id))}
+            />
           )}
 
           {docs.length > 0 && (

@@ -10,14 +10,21 @@ import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import ColumnElement, func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, exists, func, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
 from app.jobs.models import DEFAULT_MAX_ATTEMPTS, IngestionJob, JobKind, JobStatus
 
 LEASE = timedelta(minutes=5)
 BACKOFF = (timedelta(seconds=30), timedelta(minutes=2), timedelta(minutes=10))
 MAX_RETRY_AFTER = timedelta(hours=1)
+# Kinds that run one at a time across all workers. Indexing keeps the local model busy
+# for minutes; a second indexing job would only wait for it and hold a worker thread
+# that fetches and parsing could use (RAG_DESIGN.md §5).
+SERIAL_KINDS = (JobKind.INDEX_DOCUMENT.value,)
+# Claims take turns on this transaction-level advisory lock, so the serial-kind check
+# sees every committed claim. A claim lasts milliseconds; the lock ends with its commit.
+CLAIM_LOCK_KEY = 0x4B6F7270  # "Korp"
 
 
 class JobError(Exception):
@@ -75,8 +82,21 @@ def enqueue(
 
 
 def claim(session: Session, lease: timedelta = LEASE) -> ClaimedJob | None:
-    """Atomically take the next due job (or one whose lease expired) and commit."""
+    """Atomically take the next due job (or one whose lease expired) and commit.
+
+    A job of a serial kind is not taken while another job of that kind holds a live
+    lease. Claims are serialized by an advisory lock, so two workers starting at the
+    same instant cannot both take one.
+    """
+    session.execute(select(func.pg_advisory_xact_lock(CLAIM_LOCK_KEY)))
     now = func.now()
+    other = aliased(IngestionJob)
+    serial_busy = exists().where(
+        other.kind == IngestionJob.kind,
+        other.id != IngestionJob.id,
+        other.status == JobStatus.RUNNING.value,
+        other.locked_until >= now,
+    )
     due = (
         select(IngestionJob.id)
         .where(
@@ -85,7 +105,8 @@ def claim(session: Session, lease: timedelta = LEASE) -> ClaimedJob | None:
                 & (IngestionJob.next_attempt_at <= now),
                 (IngestionJob.status == JobStatus.RUNNING.value)
                 & (IngestionJob.locked_until < now),
-            )
+            ),
+            ~(IngestionJob.kind.in_(SERIAL_KINDS) & serial_busy),
         )
         .order_by(IngestionJob.next_attempt_at)
         .limit(1)
