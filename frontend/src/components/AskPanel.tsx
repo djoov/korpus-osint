@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 
 import {
   ANSWER_POLL_MS,
+  type Excerpt,
   type Inquiry,
   type InquiryList,
   type InquirySummary,
@@ -14,7 +15,7 @@ import {
 import { type GenerationStatus, getGenerationStatus } from "../api/system";
 import { formatDateTime, formatRelative } from "../format";
 import { describeProblem } from "../problems";
-import { AnswerView } from "./AnswerView";
+import { AnswerView, ExcerptList, Passage } from "./AnswerView";
 import { ErrorMessage, describeError } from "./ErrorMessage";
 import { Badge } from "./StatusBadge";
 
@@ -26,6 +27,8 @@ const STATUS: Record<InquirySummary["status"], [string, "busy" | "ok" | "warn" |
   insufficient_evidence: ["Not enough evidence", "warn"],
   failed: ["Failed", "bad"],
 };
+
+type InspectorTab = "questions" | "passage" | "evidence";
 
 interface Props {
   caseId: string;
@@ -44,6 +47,9 @@ export function AskPanel({ caseId, archived, onCount }: Props) {
   const [selected, setSelected] = useState<Inquiry | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [generation, setGeneration] = useState<GenerationStatus | null>(null);
+  // The inspector beside the answer: the history, a cited passage, or all passages found.
+  const [inspector, setInspector] = useState<InspectorTab>("questions");
+  const [cited, setCited] = useState<string | null>(null);
   const reloadHistory = useCallback(() => setHistoryVersion((v) => v + 1), []);
 
   useEffect(() => {
@@ -91,6 +97,17 @@ export function AskPanel({ caseId, archived, onCount }: Props) {
     return () => controller.abort();
   }, [selectedId, tick, reloadHistory]);
   const waiting = selected !== null && selected.id === selectedId && isPending(selected.status);
+
+  // Another question: its citations are not the previous one's.
+  useEffect(() => {
+    setCited(null);
+    setInspector((tab) => (tab === "passage" ? "questions" : tab));
+  }, [selectedId]);
+
+  function showPassage(label: string) {
+    setCited(label);
+    setInspector("passage");
+  }
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setTick((t) => t + 1), ANSWER_POLL_MS);
@@ -118,9 +135,9 @@ export function AskPanel({ caseId, archived, onCount }: Props) {
   }
 
   const notReady = generation && generation.ready === false ? generation.problems[0] : undefined;
-  // "Groq → Google Gemini → gemma3:4b (this machine)": who answers, in order (ADR-0007).
+  // "Groq → Google Gemini → gemma3:4b (this computer)": who answers, in order (ADR-0007).
   const order = generation?.providers
-    ?.map((p) => (p.local ? `${p.model} (this machine)` : `${p.label}${p.resting_s ? " (resting)" : ""}`))
+    ?.map((p) => (p.local ? `${p.model} (this computer)` : `${p.label}${p.resting_s ? " (resting)" : ""}`))
     .join(" → ");
 
   return (
@@ -182,33 +199,80 @@ export function AskPanel({ caseId, archived, onCount }: Props) {
 
       {history && history.items.length > 0 && (
         <div className="ask__layout">
-          <div className="ask__answer">{selected && <AnswerView inquiry={selected} />}</div>
-          <nav className="ask__history" aria-label="Earlier questions">
-            <h4>Questions ({history.total})</h4>
-            <ul>
-              {history.items.map((item) => {
-                const [label, tone] = STATUS[item.status];
-                return (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      className="history-item"
-                      aria-pressed={item.id === selectedId}
-                      onClick={() => setSelectedId(item.id)}
-                    >
-                      <span className="history-item__question">{item.question}</span>
-                      <span className="history-item__meta">
-                        <Badge label={label} tone={tone} />
-                        <span title={formatDateTime(item.created_at)}>
-                          {formatRelative(item.created_at)}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
+          <div className="ask__answer">
+            {selected && <AnswerView inquiry={selected} selected={cited} onSelect={showPassage} />}
+          </div>
+          <aside className="inspector" aria-label="Inspector">
+            <div className="segmented inspector__tabs" role="tablist" aria-label="Inspector">
+              {(
+                [
+                  ["questions", "Questions", history.total],
+                  ["passage", "Passage", null],
+                  ["evidence", "Evidence", selected && !isPending(selected.status) ? selected.excerpts.length : null],
+                ] as const
+              ).map(([id, label, count]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={inspector === id}
+                  aria-pressed={inspector === id}
+                  aria-label={count !== null ? `${label} ${count}` : label}
+                  onClick={() => setInspector(id)}
+                >
+                  {label}
+                  {count !== null && <span className="tab__count">{count}</span>}
+                </button>
+              ))}
+            </div>
+            <div className="inspector__body">
+              {inspector === "passage" &&
+                (selected && cited && selected.excerpts.some((e) => e.label === cited) ? (
+                  <Passage
+                    caseId={caseId}
+                    excerpt={selected.excerpts.find((e) => e.label === cited) as Excerpt}
+                  />
+                ) : (
+                  <p className="inspector__empty">
+                    Select a citation such as <span className="cite">S1</span> in the answer to read
+                    its passage here, with its source, page, and a link to the full text.
+                  </p>
+                ))}
+              {inspector === "evidence" &&
+                (selected && !isPending(selected.status) ? (
+                  <ExcerptList caseId={caseId} excerpts={selected.excerpts} onShow={showPassage} />
+                ) : (
+                  <p className="inspector__empty">The passages appear here once the answer is ready.</p>
+                ))}
+              {inspector === "questions" && (
+                <nav className="ask__history" aria-label="Earlier questions">
+                  <ul>
+                    {history.items.map((item) => {
+                      const [label, tone] = STATUS[item.status];
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            className="history-item"
+                            aria-pressed={item.id === selectedId}
+                            onClick={() => setSelectedId(item.id)}
+                          >
+                            <span className="history-item__question">{item.question}</span>
+                            <span className="history-item__meta">
+                              <Badge label={label} tone={tone} />
+                              <span title={formatDateTime(item.created_at)}>
+                                {formatRelative(item.created_at)}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </nav>
+              )}
+            </div>
+          </aside>
         </div>
       )}
     </div>

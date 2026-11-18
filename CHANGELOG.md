@@ -14,6 +14,8 @@ All notable project changes should be documented here.
 - System status page (`/system`): backend, database, search index (embedding model), and the answering models in the order they are tried, with what each needs when it is not ready.
 - The connection indicator now says "Database unreachable" when the API answers but cases cannot be loaded (it used to say "Backend online").
 - Korpus icon as favicon and logo (`frontend/public/korpus.png`, `favicon.png`).
+- Ask tab inspector, docked beside the answer: **Questions** (the history), **Passage** (a selected citation with its source, page, capture date, and a link that highlights it in the full text), and **Evidence** (every passage the search found, best first, given and cited or not; each opens in Passage). The answer stays in view while a passage is read; opening another question resets the passage. Below 1,100 px the inspector moves under the answer.
+- Polish: a disabled primary button looks unavailable instead of a dull orange; quieter breadcrumbs; "this computer" for the local model everywhere.
 
 ### Fixed
 - The "cloud" label's CSS class (`.tag`) also styled the source page's "Source record" panel and broke its layout; the label is now `.pill`.
