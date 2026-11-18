@@ -7,7 +7,7 @@ All notable project changes should be documented here.
 ### Docs
 - README and `IMPLEMENTATION_PLAN.md` brought up to date: cloud answering, the answer progress view, the processing timeline, and the console layout (milestone 4D); Phase 7's pipeline status UI marked as started.
 
-### Changed — console layout (branch `ui-console`)
+### Changed — console layout
 - The web UI is a console: an icon rail (Korpus icon, overview, new case, system status, case list toggle, light/dark theme, connection dot), a case sidebar (search with Ctrl+K, active/archived, the open case highlighted, connection state at the bottom), and the workspace. Ctrl+B shows or hides the sidebar; on a narrow screen it is a drawer. Dark theme by default in the Korpus navy and orange; light theme on request, remembered in the browser.
 - Overview page: what Korpus does, the four-step flow (create a case, add sources, Korpus processes them, ask questions), and the cases as cards.
 - Case page: the tabs became a numbered workflow (1 Sources, 2 Feeds (optional), 3 Ask) with a "Next step" hint for an empty case or one without questions; "Add material" sits in the Sources and Feeds steps instead of above every tab.
