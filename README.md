@@ -15,7 +15,7 @@ Korpus supports human investigation. It does not autonomously determine guilt, e
 - Python 3.12 + FastAPI
 - React + Vite + TypeScript
 - PostgreSQL + pgvector
-- Ollama with BGE-M3 embeddings and Gemma 3 4B generation
+- Ollama with BGE-M3 embeddings and Gemma 3 4B generation; free cloud models (Groq, Gemini) answer first when API keys are set ([ADR-0007](docs/adr/0007-cloud-answer-generation.md), trial phase)
 - NetworkX for initial graph analysis
 
 See [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
@@ -35,8 +35,10 @@ See [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
 ## Development status
 - **Implemented:** Phase 0, repository foundation. Phase 1, case management: create, list, view, edit, archive, and reopen cases in the web UI, stored in PostgreSQL.
 - **Implemented:** Phase 2, source and document ingestion: public URLs (safe fetch, robots.txt), PDF and TXT upload, RSS/Atom feeds, text extraction.
-- **Implemented:** Phase 3, RAG indexing (`docs/RAG_DESIGN.md`): every capture with text is chunked and embedded with BGE-M3 through a local Ollama, automatically; the source page shows the chunks retrieval will see.
-- **Implemented:** Phase 4, investigation chat: ask a question in a case's Ask tab; Gemma 3 4B answers only from the case's indexed passages, every citation opens its passage, statements that do not match their passage are marked, and Korpus says when the evidence is not enough.
+- **Implemented:** Phase 3, RAG indexing (`docs/RAG_DESIGN.md`): every capture with text is chunked and embedded with BGE-M3 through a local Ollama, automatically; the source page shows the chunks retrieval will see and a "behind the scenes" timeline of each processing step with its time.
+- **Implemented:** Phase 4, investigation chat: ask a question in a case's Ask tab; the answer comes only from the case's indexed passages, every citation opens its passage, statements that do not match their passage are marked, and Korpus says when the evidence is not enough. While it is written, the steps, the model's thinking (when it returns it), and the draft appear live.
+- **Implemented:** answering models chosen automatically: Groq (`openai/gpt-oss-120b`), then Google Gemini, then local Gemma 3 4B; a provider that fails or runs out of free quota hands the question to the next (ADR-0007, trial phase: the question and the passages given to the model are sent to the cloud provider that answers).
+- **Implemented on branch `ui-console`** (not yet merged): console layout with a case sidebar, a numbered case workflow (Sources, Feeds, Ask), and a system status page.
 - **Next:** Phase 5, OSINT discovery.
 
 Per-phase status is tracked in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).

@@ -107,6 +107,9 @@ Design (Accepted 2026-11-17): `RAG_DESIGN.md` Part 2 (spike results, retrieval, 
 | 4A | `inquiry` tables, retrieval, Gemma adapter and generation status, prompt and context budget, citation checking, `answer_inquiry` job with the indexing gate, API | Implemented (2026-11-17) |
 | 4B | Ask tab, answer view with citations and highlighted passages, question history, calibration with a question set, relative window and support check (approved after the 4A live check), documentation | Implemented (2026-11-17) |
 | 4C | Answer progress view (steps, streamed draft); cloud answering with Groq and Gemini and the local model as fallback (ADR-0007, trial phase) | Implemented (2026-11-17); live check passed (`RAG_DESIGN.md` §11.1) |
+| 4D | Usability, requested by the project owner: "behind the scenes" processing timeline on the source page (`RAG_DESIGN.md` §6); console layout with a case sidebar, numbered case workflow (Sources, Feeds, Ask) with a next-step hint, and a system status page | Timeline implemented (2026-11-17, on `main`); console layout implemented (2026-11-18) on branch `ui-console`, not yet merged |
+
+Current test count: 636 backend and 86 frontend tests pass (branch `ui-console`; 78 frontend tests on `main`).
 
 Deliverables:
 - Case-scoped semantic retrieval.
@@ -157,7 +160,7 @@ Status: Planned
 
 Deliverables:
 - Investigation report view/export.
-- Pipeline status UI.
+- Pipeline status UI. Started early in Phase 4D: each source page shows its own processing steps and their times, and the system status page shows the backend, database, embedding model, and answering models. Remaining: one view of the pipeline across all sources and jobs (queues, failures, retries).
 - Structured terminal logs.
 - Timing and error metrics.
 - Documentation and deployment guide.
