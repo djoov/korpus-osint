@@ -186,6 +186,33 @@ describe("Ask", () => {
     expect(screen.getByText(/1 statement marked with a wavy line does not seem to match/)).toBeTruthy();
   });
 
+  it("says when a marked statement names another passage or lacks a number (R10)", async () => {
+    serve([
+      inquiry({
+        citation_checks: [
+          { start: 0, end: 41, labels: [1], score: 0.9, supported: true },
+          {
+            start: 42,
+            end: 70,
+            labels: [2],
+            score: 0.88,
+            names_elsewhere: ["Dimas"],
+            numbers_missing: ["30"],
+            supported: false,
+          },
+        ],
+      }),
+    ]);
+    renderPanel();
+
+    const marked = await screen.findByTitle(/may be misattributed/);
+    expect(marked.getAttribute("title")).toBe(
+      "This statement may be misattributed: it names Dimas, found in another passage but not in the one it cites; " +
+        "the passage it cites does not contain 30.",
+    );
+    expect(marked.className).toBe("claim--unsupported");
+  });
+
   it("lists every retrieved passage and whether it was given and cited", async () => {
     serve([inquiry()]);
     renderPanel();

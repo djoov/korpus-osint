@@ -32,7 +32,15 @@ from app.rag.progress import AnswerProgress
 from app.rag.prompt import PROMPT_VERSION, SYSTEM, build_user_message, select_for_prompt
 from app.rag.providers import GenerationProvider, ProviderChain
 from app.rag.retrieval import Excerpt, retrieve
-from app.rag.support import LEXICAL_MIN, claims, cosine, lexical_coverage, passage_sentences
+from app.rag.support import (
+    LEXICAL_MIN,
+    claims,
+    cosine,
+    lexical_coverage,
+    missing_numbers,
+    names_elsewhere,
+    passage_sentences,
+)
 
 logger = logging.getLogger("korpus.answer")
 
@@ -48,6 +56,19 @@ class AnswerSettings:
 
 def _job_error(error: ModelError) -> JobError:
     return JobError(error.code, error.detail, transient=error.transient)
+
+
+def _as_given(excerpt: Excerpt) -> str:
+    """An excerpt's text with its provenance (title, publisher, publication date, page),
+    as the model saw them."""
+    parts = [
+        excerpt.source_title or excerpt.original_filename or excerpt.source_url or "",
+        excerpt.source_name or "",
+        excerpt.published_at.date().isoformat() if excerpt.published_at else "",
+        str(excerpt.page) if excerpt.page is not None else "",
+        excerpt.text,
+    ]
+    return " ".join(p for p in parts if p)
 
 
 class AnswerInquiryHandler:
@@ -354,6 +375,15 @@ class AnswerInquiryHandler:
                         ]
                 score = max(cosine(claim_vector, v) for n in cited for v in vectors[n])
                 words = lexical_coverage(claim.text, " ".join(given[n - 1].text for n in cited))
+                # Names and numbers (R10): compared with what the model saw of each excerpt,
+                # its provenance line included (a publication date is evidence too).
+                cited_text = " ".join(_as_given(given[n - 1]) for n in cited)
+                others = " ".join(
+                    _as_given(e) for i, e in enumerate(given, start=1) if i not in cited
+                )
+                elsewhere = names_elsewhere(claim.text, cited_text, others)
+                numbers = missing_numbers(claim.text, cited_text)
+                close = score >= self._settings.support_min_score or words >= LEXICAL_MIN
                 results.append(
                     {
                         "start": claim.start,
@@ -361,8 +391,9 @@ class AnswerInquiryHandler:
                         "labels": cited,
                         "score": round(score, 4),
                         "lexical": round(words, 4),
-                        "supported": score >= self._settings.support_min_score
-                        or words >= LEXICAL_MIN,
+                        "names_elsewhere": elsewhere,
+                        "numbers_missing": numbers,
+                        "supported": close and not elsewhere and not numbers,
                     }
                 )
         except ModelError as error:

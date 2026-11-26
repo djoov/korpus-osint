@@ -154,7 +154,7 @@ Scoring follows aimlthreats.com: `Risk = Likelihood × Impact + Control gap`, Li
 | ID | Threat | OWASP LLM 2025 | MITRE ATLAS | Existing controls | Gap | L | I | Risk |
 |---|---|---|---|---|---|---|---|---|
 | T03 | **RAG poisoning and retrieval ranking manipulation.** Text crafted to rank first for a topic, or false facts planted in a feed or in Wikidata. | LLM04, LLM08 | AML.T0070 RAG Poisoning; AML.T0066 Retrieval Content Crafting; AML.T0071 False RAG Entry Injection | The investigator chooses sources (except RSS items, added automatically); at most 4 excerpts per source (`retrieval_per_source`); provenance on every citation; Wikidata labelled unverified | 1 | 4 | 4 | **17 Medium** |
-| T04 | **Misinformation:** an unsupported or wrong answer presented confidently. | LLM09 | AML.T0062 Discover LLM Hallucinations (attacker side) | Answers only from excerpts; insufficient-evidence path; citation and support checks; calibration (`RAG_DESIGN.md` §17). Known weakness: the support check accepts a sentence that differs from its passage only in a name (R10) | 1 | 3 | 5 | **16 Medium** |
+| T04 | **Misinformation:** an unsupported or wrong answer presented confidently. | LLM09 | AML.T0062 Discover LLM Hallucinations (attacker side) | Answers only from excerpts; insufficient-evidence path; citation and support checks, including names from another excerpt and missing numbers (R10); calibration (`RAG_DESIGN.md` §17) | 1 (a sentence wrong in other ways can still pass; R2) | 3 | 5 | **16 Medium** |
 | T05 | **Case data sent to cloud models.** Question and excerpts go to Groq or Gemini. | LLM02 | AML.T0057 LLM Data Leakage (related) | Documented, explicit configuration (ADR-0007); `ollama` alone keeps everything local; every answer names its provider | 1 (accepted for the trial phase) | 5 | 3 | **16 Medium** |
 | T01 | **Indirect prompt injection through collected content.** A page, PDF, feed item, or Wikidata label carries instructions that steer the answer. | LLM01 | AML.T0051.001 LLM Prompt Injection: Indirect | System prompt marks excerpts as untrusted data; excerpts in token boundaries (R1); no tools or actions (the model can only write text); citations checked; plain-text rendering | 2 (instruction-like text not flagged; one live test, no systematic set) | 3 | 4 | **14 Medium** (was 19 before R1) |
 | T20 | **Hidden text** (CSS-hidden HTML, white or tiny PDF text) carrying instructions into the index. | LLM01, LLM08 | AML.T0068 LLM Prompt Obfuscation | trafilatura extracts main text and drops comments and scripts; whether it drops CSS-hidden text is untested | 2 (unknown) | 3 | 4 | **14 Medium** |
@@ -186,6 +186,11 @@ Scoring follows aimlthreats.com: `Risk = Likelihood × Impact + Control gap`, Li
 - **Effect:** T02 15 → 9, T01 19 → 14. No High threat remains in the register.
 - **Residual:** instruction-like text inside an excerpt still reaches the model inside its boundaries (R2, R3); the support check accepts name substitutions (R10).
 
+## 7.2 Review: R10 names and numbers in the support check (2026-11-26)
+- **Change:** two deterministic checks in the support check (`RAG_DESIGN.md` §12). No new asset, data flow, or dependency; everything runs locally.
+- **Effect:** the attack answer of §7.1 (`answer/1`) is now rejected as unsupported even if a model misattributes again; real misattributions in summaries are marked. T04 keeps its score: its likelihood and impact are unchanged, and other kinds of wrong sentence still pass the check.
+- **Residual:** a misattributed name that is in no other excerpt (a hallucinated name) is judged only by similarity and word share; computed or rounded figures are flagged for review by design.
+
 ## 8. Remediation backlog (proposed, needs approval)
 Ordered by risk. Each item names the threats it lowers and how it is verified.
 
@@ -200,7 +205,7 @@ Ordered by risk. Each item names the threats it lowers and how it is verified.
 | R7 | **Operational guidance:** full-disk encryption (BitLocker) as a stated requirement for machines that hold cases; backup procedure for the database and blob store. | T07 | `DEVELOPMENT.md` |
 | R8 | **Review state for automatically collected sources** (RSS items): show them as unreviewed and allow excluding unreviewed sources from answers. Belongs with Phase 6's human review state. | T03 | Phase 6 design |
 | R9 | **Deletion of sources** (privacy, mistaken collection): revisit `DATA_MODEL.md` Q2. | T18 | Design decision |
-| R10 | **Names and numbers in the support check** (found while testing R1): a cited sentence whose names (capitalized words) or numbers do not occur in the cited passages is not supported, even when its embedding is close. | T04, T02 | Tests with name and number substitutions; rerun of the calibration set to check that correct answers stay supported |
+| R10 | **Names and numbers in the support check.** **Implemented 2026-11-26** (`RAG_DESIGN.md` §12): a cited sentence that uses a name found only in another given excerpt, or a number the cited excerpts lack, is unsupported. | T04, T02 | 21 unit tests and 1 job test; replay over 137 stored cited sentences: 6 flagged (4 attack answers, 2 real misattributions), no correct statement flagged; live check of 4 questions |
 
 Accepted risks for the trial phase (owner decisions): T05 (ADR-0007), T19 (`OSINT_DESIGN.md` Q4), T06 (ADR-0003: no login while loopback-only).
 

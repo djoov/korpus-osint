@@ -84,6 +84,10 @@ class CitationCheck(BaseModel):
     labels: list[int]
     score: float  # best similarity to a sentence of the cited passages
     lexical: float | None = None  # share of the sentence's words found in them
+    # R10 (THREAT_MODEL.md): names that occur only in another excerpt given to the model,
+    # and numbers the cited passages do not contain. Either makes the sentence unsupported.
+    names_elsewhere: list[str] = Field(default_factory=list)
+    numbers_missing: list[str] = Field(default_factory=list)
     supported: bool
 
 

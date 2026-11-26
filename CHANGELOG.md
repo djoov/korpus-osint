@@ -4,6 +4,10 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Security — names and numbers in the support check (threat model R10)
+- A cited sentence is unsupported when it uses a name that the cited passage lacks but another passage given to the model contains, or a number (two or more digits, or with a separator) the cited passage lacks. Provenance lines count as part of the passage. The check records `names_elsewhere` and `numbers_missing`; the wavy mark in the answer says which (`RAG_DESIGN.md` §12).
+- Replay over the 137 cited sentences stored on the development data: the four attack answers of R1 and two real misattributions are now flagged, no correct statement is.
+
 ### Security — prompt boundaries (threat model R1)
 - Answering prompt `answer/2`: each excerpt and the question are enclosed in boundary lines with a random token made for each request, and the prompt's copy of source text loses citation syntax (`[S1]` becomes `(S1)`), boundary markers, and the decline marker. Stored passages are unchanged. Before the change, a test document with a forged `[S1] (source: …)` block made the answering model attribute a false accusation to the official source; after it, the claim is attributed to the forum note it came from (`RAG_DESIGN.md` §11.2). A 20-question regression gave the same outcomes apart from model variance.
 - Threat model: T02 15 → 9, T01 19 → 14; new backlog item R10 (names and numbers in the support check).

@@ -40,6 +40,21 @@ function useElapsed(since: string, running: boolean): number {
 }
 
 /** The answer text with citation buttons; sentences that failed the support check are marked. */
+/** Why a cited statement is marked: names or numbers first (threat model R10), then similarity. */
+export function unsupportedReason(check: CitationCheck): string {
+  const reasons: string[] = [];
+  if (check.names_elsewhere?.length) {
+    reasons.push(
+      `it names ${check.names_elsewhere.join(", ")}, found in another passage but not in the one it cites`,
+    );
+  }
+  if (check.numbers_missing?.length) {
+    reasons.push(`the passage it cites does not contain ${check.numbers_missing.join(", ")}`);
+  }
+  if (reasons.length) return `This statement may be misattributed: ${reasons.join("; ")}.`;
+  return `This statement does not seem to match the passage it cites (similarity ${check.score.toFixed(2)}).`;
+}
+
 function AnswerText({
   text,
   checks,
@@ -90,7 +105,7 @@ function AnswerText({
       <span
         key={`u${i}`}
         className="claim--unsupported"
-        title={`This statement does not seem to match the passage it cites (similarity ${check.score.toFixed(2)}).`}
+        title={unsupportedReason(check)}
       >
         {withCitations(text.slice(check.start, check.end), `u${i}`)}
       </span>,

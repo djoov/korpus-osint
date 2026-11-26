@@ -691,6 +691,40 @@ def test_a_short_list_answer_is_supported_by_its_words(
     assert inquiry.status == "answered"
 
 
+def test_a_name_from_another_excerpt_or_a_missing_number_is_unsupported(
+    db_session: Session, session_factory: sessionmaker[Session]
+) -> None:
+    """R10 (THREAT_MODEL.md): a sentence close to its passage that swaps in a name from
+    another given excerpt, or a figure the passage lacks, is not supported."""
+    flood = indexed_document(db_session, FLOOD)
+    other = make_source(db_session, flood.case_id, status="captured", title="Laporan lain")
+    indexed_document(
+        db_session,
+        "Audit anggaran banjir oleh Inspektorat Wilayah menemukan selisih pengadaan pompa.",
+        source=other,
+    )
+    inquiry = ask(db_session, flood.case_id, "Apa temuan audit anggaran banjir?")
+    reply = (
+        "Audit anggaran banjir 2025 menemukan selisih Rp 3 miliar di tiga kecamatan [S2]. "
+        "Inspektorat menemukan selisih anggaran banjir pada pengadaan pompa [S2]. "
+        "Audit anggaran banjir 2025 menemukan selisih Rp 30 miliar [S2]."
+    )
+
+    run_all(session_factory, FakeGeneration(reply), ModelGate())
+
+    inquiry = fresh(db_session, inquiry)
+    assert [e.in_prompt for e in excerpts_of(db_session, inquiry)] == [True, True]
+    labels = {e.rank: e.text for e in excerpts_of(db_session, inquiry)}
+    # The keyword embedder ranks the Inspektorat report first: S2 is the flood audit.
+    assert "Rp 3 miliar" in labels[2] and "Inspektorat" in labels[1]
+    correct, wrong_name, wrong_number = inquiry.citation_checks
+    assert correct["supported"] is True
+    assert (correct["names_elsewhere"], correct["numbers_missing"]) == ([], [])
+    assert wrong_name["names_elsewhere"] == ["Inspektorat"] and wrong_name["supported"] is False
+    assert wrong_number["numbers_missing"] == ["30"] and wrong_number["supported"] is False
+    assert inquiry.status == "answered" and inquiry.unsupported_citations == 2
+
+
 def test_a_one_word_answer_is_checked_and_shown(
     db_session: Session, session_factory: sessionmaker[Session]
 ) -> None:

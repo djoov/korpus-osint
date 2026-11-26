@@ -45,6 +45,10 @@ export interface CitationCheck {
   score: number;
   /** Share of the sentence's words found in the cited passages. */
   lexical?: number | null;
+  /** Names absent from the cited passages but present in another excerpt (threat model R10). */
+  names_elsewhere?: string[];
+  /** Numbers the cited passages do not contain (threat model R10). */
+  numbers_missing?: string[];
   supported: boolean;
 }
 

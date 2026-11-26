@@ -5,8 +5,9 @@ check). Each sentence of the answer that carries citations is compared with the
 excerpts it cites, using the embedding model: BGE-M3 is cross-lingual, so an Indonesian
 answer is compared fairly with an English source, where comparing words would fail.
 A sentence is supported when its similarity to at least one cited excerpt reaches the
-threshold. This is a check for obvious misattribution, not proof: the reviewer still
-reads the passage.
+threshold (or most of its words occur there), and none of its names belongs to another
+excerpt and none of its numbers is missing from the cited ones (R10). This is a check for
+obvious misattribution, not proof: the reviewer still reads the passage.
 """
 
 import re
@@ -103,6 +104,79 @@ def lexical_coverage(claim: str, passages: str) -> float:
     """Share of the claim's words (3+ letters, or numbers) that occur in the passages."""
     words = _content_words(claim)
     return len(words & _content_words(passages)) / len(words) if words else 0.0
+
+
+# --- names and numbers (THREAT_MODEL.md R10, RAG_DESIGN.md §12) ---------------------
+# A sentence can be close to its passage while changing the one word that matters: "the
+# president director is Dimas Rekaan [S1]" against a passage naming Rangga Fiktif scored
+# as supported. Two deterministic checks catch that kind of misattribution.
+
+_NUMERIC = re.compile(r"\d+(?:[.,]\d+)*")
+_LIST_MARKER = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+")
+# Capitalized words at the start of a sentence that are not names.
+_STARTERS = frozenset(
+    "menurut pada dalam berdasarkan selain namun di ke sejak sebelum setelah ya tidak "
+    "the according in on however also since before after yes".split()
+)
+
+
+def _canonical(number: str) -> str:
+    """`6,36`, `6.36`, and `636` compare equal; leading zeros are dropped (`08` = `8`)."""
+    return re.sub(r"\D", "", number).lstrip("0") or "0"
+
+
+def _numbers(text: str) -> set[str]:
+    return {_canonical(n) for n in _NUMERIC.findall(text)}
+
+
+def missing_numbers(claim: str, cited: str) -> list[str]:
+    """Numbers in the claim that the cited passages (with their provenance) do not contain.
+
+    Only numbers with two or more digits, or with a decimal or thousands separator, are
+    checked: single digits are often written out ("three") and list markers ("1.") are
+    not claims."""
+    present = _numbers(cited)
+    missing: list[str] = []
+    for token in _NUMERIC.findall(_LIST_MARKER.sub("", claim)):
+        canonical = _canonical(token)
+        if (len(canonical) >= 2 or not token.isdigit()) and canonical not in present:
+            missing.append(token)
+    return list(dict.fromkeys(missing))
+
+
+def _words(text: str) -> set[str]:
+    return {w.lower() for w in _WORD.findall(text)}
+
+
+def names_elsewhere(claim: str, cited: str, others: str) -> list[str]:
+    """Capitalized words of the claim that are absent from the cited passages but present
+    in another excerpt the model was given: the statement probably came from that one.
+
+    A word found in no excerpt is not reported: answers translate ("Jerman" from
+    "German"), and the similarity and word checks judge such sentences."""
+    cited_words, other_words = _words(cited), _words(others)
+    found: list[str] = []
+    words = _WORD.findall(_LIST_MARKER.sub("", claim))
+    for i, word in enumerate(words):
+        if len(word) < 3 or not word[0].isupper() or word.isdigit():
+            continue
+        lower = word.lower()
+        # The first word is capitalized anyway. It counts as a name when the next word is
+        # capitalized too ("Dimas Rekaan menjabat …"), or when the other excerpts write it
+        # capitalized in mid-sentence ("… oleh Inspektorat Wilayah"); "Analisis teknis …"
+        # is neither.
+        if i == 0 and (
+            lower in _STARTERS
+            or lower in _FUNCTION_WORDS
+            or not (
+                (len(words) > 1 and words[1][:1].isupper())
+                or re.search(rf"[\w,;:)]\s+{re.escape(word)}\b", others)
+            )
+        ):
+            continue
+        if lower not in cited_words and lower in other_words:
+            found.append(word)
+    return list(dict.fromkeys(found))
 
 
 def cosine(a: list[float], b: list[float]) -> float:
