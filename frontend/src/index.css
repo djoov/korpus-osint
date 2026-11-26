@@ -2434,3 +2434,39 @@ button:disabled:not(.secondary):not(.quiet):not(.link):not(.cite) {
 .page-head h2 {
   letter-spacing: -0.015em;
 }
+
+/* --- Discover step (OSINT_DESIGN.md §10) ------------------------------------- */
+.discover {
+  display: grid;
+  gap: 16px;
+}
+
+.discover .intake-form__row select {
+  flex: 0 0 auto;
+}
+
+.discover-results__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.discover-results__head h3,
+.discover-history h3 {
+  margin: 0;
+}
+
+.discover-result__desc {
+  margin: 4px 0 0;
+}
+
+.discover-history .hint {
+  margin-top: 2px;
+}
+
+.discover-history__row--current {
+  background: var(--accent-soft);
+}

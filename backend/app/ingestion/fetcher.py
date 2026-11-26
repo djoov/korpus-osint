@@ -3,6 +3,7 @@
 Defences, in the order a request meets them:
 1. `validate_url` on the submitted URL and on every redirect target (§1, §3).
 2. robots.txt (§7) and per-host politeness, unless disabled for the robots fetch itself.
+   `api` fetches to a documented API endpoint (`apis.py`, §7.1) skip robots.txt only.
 3. `GuardedBackend`: resolves the host and refuses to open the socket if ANY resolved
    address is not public (§2). Checking at connect time closes DNS rebinding.
 4. Streaming body with a decoded-size limit and a total deadline (§4).
@@ -26,6 +27,7 @@ import httpcore2
 import httpx2
 
 from app import __version__
+from app.ingestion.apis import is_documented_api
 from app.ingestion.urls import UrlNotAllowed, host_of, is_public_ip, validate_url
 from app.jobs.queue import JobError
 
@@ -34,7 +36,17 @@ logger = logging.getLogger("korpus.fetch")
 USER_AGENT = f"Korpus/{__version__} (local investigative research tool)"
 ROBOTS_AGENT = "Korpus"
 
-Purpose = Literal["page", "feed", "robots"]
+
+def user_agent(contact: str = "") -> str:
+    """The User-Agent, with the operator's contact appended when configured (§6).
+    Wikimedia asks automated clients for one; `KORPUS_CONTACT` is empty by default."""
+    if not contact:
+        return USER_AGENT
+    return f"Korpus/{__version__} (local investigative research tool; {contact})"
+
+
+# `api`: JSON from a discovery provider's API (OSINT_DESIGN.md §4).
+Purpose = Literal["page", "feed", "robots", "api"]
 
 HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 FEED_TYPES = frozenset(
@@ -42,6 +54,7 @@ FEED_TYPES = frozenset(
 )
 PDF = "application/pdf"
 TEXT = "text/plain"
+JSON_TYPES = frozenset({"application/json", "application/rdap+json"})
 
 Resolver = Callable[[str, int], list[str]]
 
@@ -150,6 +163,7 @@ class FetchLimits:
     max_pdf_bytes: int = 25 * 1024 * 1024
     max_feed_bytes: int = 5 * 1024 * 1024
     max_robots_bytes: int = 512 * 1024
+    max_api_bytes: int = 5 * 1024 * 1024
     politeness_s: float = 1.0
 
 
@@ -227,6 +241,8 @@ def sniff(body: bytes, declared: str) -> str | None:
         return declared
     if declared == TEXT and b"\x00" not in body[:65536]:
         return TEXT
+    if declared in JSON_TYPES and head[:1] in (b"{", b"["):
+        return declared
     if declared in ("", "application/octet-stream") and (
         head.startswith(b"<!doctype html") or head.startswith(b"<html")
     ):
@@ -248,6 +264,7 @@ _ALLOWED: dict[Purpose, frozenset[str]] = {
     "page": HTML_TYPES | {PDF, TEXT},
     "feed": FEED_TYPES,
     "robots": frozenset({TEXT}),
+    "api": JSON_TYPES,
 }
 
 
@@ -261,6 +278,7 @@ class SafeFetcher:
     robots: RobotsChecker | None = None
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
+    user_agent: str = USER_AGENT
 
     def __post_init__(self) -> None:
         self._last_hit: dict[str, float] = {}
@@ -286,7 +304,7 @@ class SafeFetcher:
             timeout=httpx2.Timeout(
                 connect=lim.connect_timeout_s, read=lim.read_timeout_s, write=10.0, pool=5.0
             ),
-            headers={"User-Agent": USER_AGENT, "Accept": "*/*"},
+            headers={"User-Agent": self.user_agent, "Accept": "*/*"},
         )
 
     def _max_bytes(self, purpose: Purpose, declared: str) -> int:
@@ -295,6 +313,8 @@ class SafeFetcher:
             return lim.max_robots_bytes
         if purpose == "feed":
             return lim.max_feed_bytes
+        if purpose == "api":
+            return lim.max_api_bytes
         return lim.max_pdf_bytes if declared == PDF else lim.max_html_bytes
 
     def fetch(
@@ -302,17 +322,22 @@ class SafeFetcher:
         url: str,
         purpose: Purpose = "page",
         conditional: Mapping[str, str] | None = None,
+        accept: str | None = None,
     ) -> FetchResult:
         """Fetch `url`. Raises JobError with a FETCH_POLICY §8 code on any failure.
 
         `conditional` carries `If-None-Match` / `If-Modified-Since`; only then is a
         `304 Not Modified` answer returned as a result (empty body) instead of an error.
+        `accept` replaces the `Accept` header (API calls ask for JSON).
         """
-        extra_headers = {
+        conditional_headers = {
             k: v
             for k, v in (conditional or {}).items()
             if k in ("If-None-Match", "If-Modified-Since") and v
         }
+        request_headers = dict(conditional_headers)
+        if accept:
+            request_headers["Accept"] = accept
         started = self.clock()
         deadline = started + self.limits.total_timeout_s
         current = url
@@ -321,10 +346,11 @@ class SafeFetcher:
                 for hop in range(self.limits.max_redirects + 1):
                     parts = validate_url(current)
                     host = host_of(current)
-                    if purpose != "robots" and self.robots is not None:
+                    exempt = purpose == "api" and is_documented_api(current)
+                    if purpose != "robots" and self.robots is not None and not exempt:
                         self.robots.check(current)
                     self._polite(host)
-                    with client.stream("GET", current, headers=extra_headers) as response:
+                    with client.stream("GET", current, headers=request_headers) as response:
                         if response.is_redirect and response.status_code != 304:
                             location = response.headers.get("location", "")
                             target = urljoin(current, location)
@@ -342,7 +368,7 @@ class SafeFetcher:
                                 )
                             current = target
                             continue
-                        if response.status_code == 304 and extra_headers:
+                        if response.status_code == 304 and conditional_headers:
                             etag, modified = _validators(response)
                             result = FetchResult(
                                 url=url,

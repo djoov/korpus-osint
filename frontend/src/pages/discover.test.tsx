@@ -1,0 +1,158 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+
+import type { DiscoveryResult, DiscoverySearch, DiscoverySearchDetail } from "../api/discovery";
+import { DiscoverPanel } from "../components/DiscoverPanel";
+import { type Call, json, mockFetch } from "../test/fetchMock";
+
+const caseId = "11111111-1111-4111-8111-111111111111";
+const searchId = "55555555-5555-4555-8555-555555555555";
+const sourceId = "22222222-2222-4222-8222-222222222222";
+
+const result = (n: number, fields: Partial<DiscoveryResult> = {}): DiscoveryResult => ({
+  id: `66666666-6666-4666-8666-66666666666${n}`,
+  rank: n,
+  external_id: `Q${n}`,
+  url: `https://www.wikidata.org/wiki/Q${n}`,
+  title: "Joko Widodo",
+  details: { language: "id" },
+  source_id: null,
+  ...fields,
+});
+
+const summary: DiscoverySearch = {
+  id: searchId,
+  case_id: caseId,
+  provider: "wikidata",
+  adapter: "wikidata/0.1",
+  query: "Joko Widodo",
+  params: { language: "id" },
+  status: "succeeded",
+  error_code: null,
+  error_detail: null,
+  result_count: 2,
+  created_at: "2026-11-26T10:00:00Z",
+  started_at: "2026-11-26T10:00:00Z",
+  finished_at: "2026-11-26T10:00:01Z",
+};
+
+const detail = (results: DiscoveryResult[]): DiscoverySearchDetail => ({
+  ...summary,
+  result_count: results.length,
+  results,
+});
+
+const found = detail([
+  result(1, { details: { language: "id", description: "Presiden Indonesia ke-7" } }),
+  result(2, { details: { language: "id", description: "Indonesian politician (born 1961)" } }),
+]);
+
+function renderPanel(archived = false, onSourcesChanged = () => {}) {
+  return render(
+    <MemoryRouter>
+      <DiscoverPanel caseId={caseId} archived={archived} onSourcesChanged={onSourcesChanged} />
+    </MemoryRouter>,
+  );
+}
+
+function list(items: DiscoverySearch[]) {
+  return json({ items, total: items.length, limit: 50, offset: 0 });
+}
+
+describe("Discover", () => {
+  it("searches Wikidata and says where the query goes", async () => {
+    let searched = false;
+    const calls = mockFetch((call: Call) => {
+      if (call.method === "POST") {
+        searched = true;
+        return json(found, 201);
+      }
+      if (call.url.includes("/discovery/searches?")) return list(searched ? [summary] : []);
+      return json({ error: { code: "not_found", message: "No." } }, 404);
+    });
+    renderPanel();
+
+    expect(screen.getByText(/sent to Wikidata \(www\.wikidata\.org\)/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Look up an organization/), {
+      target: { value: "  Joko Widodo " },
+    });
+    fireEvent.change(screen.getByLabelText("Search language"), { target: { value: "en" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    const results = within(await screen.findByRole("region", { name: "Search results" }));
+    expect(results.getByText("Presiden Indonesia ke-7")).toBeTruthy();
+    expect(results.getByText("Indonesian politician (born 1961)")).toBeTruthy();
+    const link = results.getByRole("link", { name: "Q1" });
+    expect(link.getAttribute("href")).toBe("https://www.wikidata.org/wiki/Q1");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+
+    const post = calls.find((c) => c.method === "POST");
+    expect(post?.url).toBe(`/api/cases/${caseId}/discovery/searches`);
+    expect(post?.body).toEqual({ provider: "wikidata", query: "Joko Widodo", params: { language: "en" } });
+    // The search history (collection log) shows the new search.
+    expect(await screen.findByRole("region", { name: "Search history" })).toBeTruthy();
+  });
+
+  it("adds a result to the case and then links to the source", async () => {
+    let added = false;
+    const onSourcesChanged = vi.fn();
+    const calls = mockFetch((call: Call) => {
+      if (call.url.endsWith("/add")) {
+        added = true;
+        return json({ source: { id: sourceId }, duplicate: false }, 202);
+      }
+      if (call.url === `/api/discovery/searches/${searchId}`) {
+        return json(added ? detail([{ ...found.results[0]!, source_id: sourceId }, found.results[1]!]) : found);
+      }
+      if (call.url.includes("/discovery/searches?")) return list([summary]);
+      return json({ error: { code: "not_found", message: "No." } }, 404);
+    });
+    renderPanel(false, onSourcesChanged);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Show" }));
+    const results = within(await screen.findByRole("region", { name: "Search results" }));
+    fireEvent.click(results.getAllByRole("button", { name: "Add to case" })[0] as HTMLElement);
+
+    const inCase = await results.findByRole("link", { name: "In this case" });
+    expect(inCase.getAttribute("href")).toBe(`/cases/${caseId}/sources/${sourceId}`);
+    expect(results.getAllByRole("button", { name: "Add to case" })).toHaveLength(1);
+    expect(calls.some((c) => c.method === "POST" && c.url === `/api/discovery/results/${found.results[0]!.id}/add`)).toBe(true);
+    expect(onSourcesChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed search in plain language", async () => {
+    const failed = {
+      ...detail([]),
+      status: "failed" as const,
+      error_code: "provider_rate_limited",
+      error_detail: "Waiting for a lagged server.",
+      result_count: null,
+    };
+    mockFetch((call: Call) => {
+      if (call.method === "POST") return json(failed, 201);
+      if (call.url.includes("/discovery/searches?")) return list([]);
+      return json({ error: { code: "not_found", message: "No." } }, 404);
+    });
+    renderPanel();
+    fireEvent.change(screen.getByLabelText(/Look up an organization/), { target: { value: "Pertamina" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The search failed: The provider asked Korpus to slow down");
+    expect(alert.textContent).toContain("Waiting for a lagged server.");
+  });
+
+  it("is read-only in an archived case", async () => {
+    mockFetch((call: Call) => {
+      if (call.url.includes("/discovery/searches?")) return list([summary]);
+      if (call.url === `/api/discovery/searches/${searchId}`) return json(found);
+      return json({ error: { code: "not_found", message: "No." } }, 404);
+    });
+    renderPanel(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Show" }));
+    await screen.findByRole("region", { name: "Search results" });
+    expect(screen.queryByLabelText(/Look up an organization/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to case" })).toBeNull();
+  });
+});

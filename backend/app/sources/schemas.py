@@ -6,7 +6,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SourceTypeValue = Literal["web_page", "rss_item", "news_article", "upload"]
+SourceTypeValue = Literal[
+    "web_page", "rss_item", "news_article", "upload", "wikidata_entity", "rdap_record"
+]
+RetrievalMethodValue = Literal[
+    "manual_url", "rss_feed", "gdelt_api", "upload", "wikidata_api", "rdap"
+]
 SourceStatusValue = Literal["pending", "fetching", "captured", "failed"]
 ParseStatusValue = Literal["pending", "parsed", "empty", "failed"]
 IndexStatusValue = Literal["not_indexed", "indexing", "indexed", "failed"]
@@ -76,7 +81,7 @@ class _SourceBase(BaseModel):
     id: uuid.UUID
     case_id: uuid.UUID
     source_type: SourceTypeValue
-    retrieval_method: Literal["manual_url", "rss_feed", "gdelt_api", "upload"]
+    retrieval_method: RetrievalMethodValue
     title: str | None
     source_name: str | None
     submitted_url: str | None
@@ -106,6 +111,18 @@ class SourceList(BaseModel):
     offset: int
 
 
+class FoundVia(BaseModel):
+    """The discovery search a source was added from (OSINT_DESIGN.md §9)."""
+
+    search_id: uuid.UUID
+    provider: str
+    adapter: str
+    query: str
+    searched_at: datetime
+    rank: int = Field(description="Position of the result in the provider's answer, from 1.")
+    external_id: str
+
+
 class SourceDetail(_SourceBase):
     adapter: str | None
     canonical_url: str | None
@@ -114,6 +131,7 @@ class SourceDetail(_SourceBase):
     published_at_raw: str | None
     error_detail: str | None
     last_attempt_at: datetime | None
+    found_via: FoundVia | None = None
     documents: list[DocumentRead]
     latest_job: JobRead | None
     jobs: list[JobRead] = Field(

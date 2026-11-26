@@ -31,6 +31,8 @@ const METHOD_LABEL: Record<SourceDetail["retrieval_method"], string> = {
   rss_feed: "From an RSS feed",
   gdelt_api: "From GDELT",
   upload: "Uploaded file",
+  wikidata_api: "Looked up in Wikidata",
+  rdap: "Looked up in RDAP",
 };
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -420,6 +422,15 @@ export function SourceDetailPage() {
           <h3>Source record</h3>
           <dl>
             <Row label="How it was added">{METHOD_LABEL[source.retrieval_method]}</Row>
+            {source.found_via && (
+              <Row label="Found via">
+                Search for <q>{source.found_via.query}</q>, result {source.found_via.rank}
+                <span className="muted">
+                  {" "}
+                  ({source.found_via.external_id}, <When iso={source.found_via.searched_at} />)
+                </span>
+              </Row>
+            )}
             {source.submitted_url && (
               <Row label="Address">
                 <UrlValue url={source.submitted_url} />

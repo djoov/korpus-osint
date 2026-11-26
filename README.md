@@ -29,6 +29,7 @@ See [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Data model](docs/DATA_MODEL.md)
 - [API conventions](docs/API_CONVENTIONS.md)
+- [Threat model](docs/THREAT_MODEL.md): AI/ML threat modelling, benchmarked against aimlthreats.com
 - [Development guide](docs/DEVELOPMENT.md): setup, running, tests, configuration
 - [Architecture decision records](docs/adr/README.md)
 
@@ -38,8 +39,8 @@ See [`docs/TECH_STACK.md`](docs/TECH_STACK.md).
 - **Implemented:** Phase 3, RAG indexing (`docs/RAG_DESIGN.md`): every capture with text is chunked and embedded with BGE-M3 through a local Ollama, automatically; the source page shows the chunks retrieval will see and a "behind the scenes" timeline of each processing step with its time.
 - **Implemented:** Phase 4, investigation chat: ask a question in a case's Ask tab; the answer comes only from the case's indexed passages, every citation opens its passage, statements that do not match their passage are marked, and Korpus says when the evidence is not enough. While it is written, the steps, the model's thinking (when it returns it), and the draft appear live.
 - **Implemented:** answering models chosen automatically: Groq (`openai/gpt-oss-120b`), then Google Gemini, then local Gemma 3 4B; a provider that fails or runs out of free quota hands the question to the next (ADR-0007, trial phase: the question and the passages given to the model are sent to the cloud provider that answers).
-- **Implemented:** console web UI: a case sidebar, a numbered case workflow (Sources, Feeds, Ask) with a next-step hint, an inspector beside each answer (questions, cited passage, all evidence), a system status page, and a dark or light theme.
-- **Next:** Phase 5, OSINT discovery.
+- **Implemented:** console web UI: a case sidebar, a numbered case workflow (Sources, Discover, Feeds, Ask) with a next-step hint, an inspector beside each answer (questions, cited passage, all evidence), a system status page, and a dark or light theme.
+- **In progress:** Phase 5, OSINT discovery (`docs/OSINT_DESIGN.md`). Implemented (5A): look up organizations, people, and places in Wikidata, pick the right item, and add it to the case as a source that is indexed and cited; only allowlisted statements are kept, for people only public roles. Next: RDAP domain lookup (5B), GDELT news search (5C).
 
 Per-phase status is tracked in [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 

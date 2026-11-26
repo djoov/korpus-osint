@@ -1,0 +1,108 @@
+import { apiRequest } from "./client";
+import type { SourceSubmission } from "./sources";
+
+/** OSINT discovery (docs/OSINT_DESIGN.md). */
+
+export type ProviderName = "wikidata" | "rdap" | "gdelt";
+export type SearchStatus = "queued" | "running" | "succeeded" | "failed";
+export type WikidataLanguage = "id" | "en";
+
+export interface Provider {
+  name: ProviderName;
+  label: string;
+  adapter: string;
+  /** Host that receives the query text. */
+  sends_to: string;
+  /** Seconds until the provider may be asked again; 0 when it can be asked now. */
+  cooling_down_s: number;
+}
+
+export interface DiscoveryResult {
+  id: string;
+  rank: number;
+  /** The provider's identifier, e.g. a Wikidata Q-ID. */
+  external_id: string;
+  url: string;
+  title: string | null;
+  /** Only fields the provider returned, e.g. `description`, `matched_alias`. */
+  details: Record<string, unknown>;
+  /** The case's source for this result, when it is already one. */
+  source_id: string | null;
+}
+
+export interface DiscoverySearch {
+  id: string;
+  case_id: string;
+  provider: ProviderName;
+  adapter: string;
+  query: string;
+  params: Record<string, unknown>;
+  status: SearchStatus;
+  error_code: string | null;
+  error_detail: string | null;
+  result_count: number | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface DiscoverySearchDetail extends DiscoverySearch {
+  results: DiscoveryResult[];
+}
+
+export interface DiscoverySearchList {
+  items: DiscoverySearch[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export function listProviders(signal?: AbortSignal): Promise<{ items: Provider[] }> {
+  return apiRequest<{ items: Provider[] }>("/discovery/providers", { signal });
+}
+
+/** A Wikidata lookup runs inside the request; it can wait for its turn for up to 10 s. */
+const SEARCH_TIMEOUT_MS = 30_000;
+
+export function runWikidataSearch(
+  caseId: string,
+  query: string,
+  language: WikidataLanguage,
+): Promise<DiscoverySearchDetail> {
+  return apiRequest<DiscoverySearchDetail>(
+    `/cases/${encodeURIComponent(caseId)}/discovery/searches`,
+    {
+      method: "POST",
+      body: { provider: "wikidata", query, params: { language } },
+      timeoutMs: SEARCH_TIMEOUT_MS,
+    },
+  );
+}
+
+export function listSearches(
+  caseId: string,
+  provider: ProviderName,
+  signal?: AbortSignal,
+): Promise<DiscoverySearchList> {
+  return apiRequest<DiscoverySearchList>(
+    `/cases/${encodeURIComponent(caseId)}/discovery/searches`,
+    { query: { provider, limit: 50 }, signal },
+  );
+}
+
+export function getSearch(id: string, signal?: AbortSignal): Promise<DiscoverySearchDetail> {
+  return apiRequest<DiscoverySearchDetail>(`/discovery/searches/${encodeURIComponent(id)}`, {
+    signal,
+  });
+}
+
+export function addResult(id: string): Promise<SourceSubmission> {
+  return apiRequest<SourceSubmission>(`/discovery/results/${encodeURIComponent(id)}/add`, {
+    method: "POST",
+  });
+}
+
+export function detailText(result: DiscoveryResult, key: string): string | null {
+  const value = result.details[key];
+  return typeof value === "string" && value ? value : null;
+}

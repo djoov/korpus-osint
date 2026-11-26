@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables and the repository-root `.env`."""
 
 import ipaddress
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -18,6 +19,9 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 Environment = Literal["development", "test", "production"]
 
 LOOPBACK_HOSTNAMES = ("127.0.0.1", "localhost", "::1")
+# A URL or an e-mail address, without spaces or the characters that would break the
+# User-Agent's comment syntax.
+_CONTACT = re.compile(r"https?://[^\s()<>;\\]+|[^\s()<>;\\@]+@[^\s()<>;\\@]+\.[^\s()<>;\\@]+")
 
 
 def is_loopback(host: str) -> bool:
@@ -69,6 +73,16 @@ class Settings(BaseSettings):
     fetch_max_feed_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
     # Feeds are polled on demand; each poll takes at most this many of the newest entries.
     feed_max_entries_per_poll: int = Field(default=50, ge=1, le=500)
+    # Appended to the User-Agent when set (OSINT_DESIGN.md §11 Q3): a URL or e-mail address
+    # where whoever runs this Korpus can be reached. Wikimedia asks automated clients for
+    # one. Empty by default: the User-Agent then names only Korpus.
+    contact: str = Field(default="", max_length=200)
+
+    # Discovery providers (OSINT_DESIGN.md §4): at most one request in flight per
+    # provider, at least this far apart.
+    wikidata_min_interval_s: float = Field(default=1.0, ge=0.2, le=60)
+    # A lookup inside an API request waits at most this long for its turn.
+    discovery_max_wait_s: float = Field(default=10.0, gt=0, le=120)
 
     # Uploads (FETCH_POLICY.md §5) and parsing.
     upload_max_pdf_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024)
@@ -126,6 +140,14 @@ class Settings(BaseSettings):
                 "llm_providers must list groq, gemini, and/or ollama, each at most once"
             )
         return ",".join(names)
+
+    @field_validator("contact")
+    @classmethod
+    def _check_contact(cls, value: str) -> str:
+        value = value.strip()
+        if value and not _CONTACT.fullmatch(value):
+            raise ValueError("contact must be an http(s) URL or an e-mail address")
+        return value
 
     @property
     def llm_provider_order(self) -> list[str]:

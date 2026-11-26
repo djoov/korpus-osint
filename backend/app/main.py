@@ -13,8 +13,10 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.security import install_request_guards
 from app.db.session import build_engine, build_session_factory
+from app.discovery.registry import build_providers
+from app.discovery.router import router as discovery_router
 from app.feeds.router import router as feeds_router
-from app.jobs.registry import build_handlers
+from app.jobs.registry import build_fetcher, build_handlers
 from app.jobs.worker import Worker
 from app.rag.gate import ModelGate
 from app.rag.indexing import IndexProgress
@@ -43,6 +45,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     generation_chain = build_chain(settings, generation_provider)
     model_gate = ModelGate()
     answer_progress = AnswerProgress()
+    # One fetcher and one limiter per provider for requests and jobs (OSINT_DESIGN.md §4).
+    fetcher = build_fetcher(settings)
+    providers = build_providers(settings, fetcher)
     worker = Worker(
         session_factory,
         build_handlers(
@@ -53,6 +58,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             generation_chain,
             model_gate,
             answer_progress,
+            fetcher=fetcher,
+            collectors=providers.collectors(),
         ),
         threads=settings.worker_threads,
         poll_interval_s=settings.worker_poll_interval_s,
@@ -79,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.generation_chain = generation_chain
     app.state.model_gate = model_gate
     app.state.answer_progress = answer_progress
+    app.state.providers = providers
 
     register_error_handlers(app)
     install_request_guards(app, settings.allowed_hosts)
@@ -89,4 +97,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(system.router, prefix=API_PREFIX)
     app.include_router(index_router, prefix=API_PREFIX)
     app.include_router(inquiries_router, prefix=API_PREFIX)
+    app.include_router(discovery_router, prefix=API_PREFIX)
     return app

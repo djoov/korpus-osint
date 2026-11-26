@@ -2,6 +2,8 @@
 
 - `fetch_source`: fetch a URL safely, store the bytes, extract HTML and plain text inline.
   A PDF is stored and handed to `parse_document`, which parses it in its own job.
+  Sources from a provider API (Wikidata) are handed to the collector registered for
+  their `retrieval_method` instead (`collect.py`).
 - `parse_document`: parse bytes already in storage (uploads and fetched PDFs).
 
 A parser that cannot read the bytes marks the document `failed`; the job still succeeds,
@@ -10,11 +12,12 @@ because the capture itself is valid. `document.parse_status` is the one place to
 
 import hashlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
+from app.ingestion.collect import Collector
 from app.ingestion.extract import Extraction, ExtractionError
 from app.ingestion.extract.html import extract_html
 from app.ingestion.extract.pdf import DEFAULT_MAX_PAGES, extract_pdf
@@ -102,9 +105,15 @@ def _record_extraction(
 
 
 class FetchSourceHandler:
-    def __init__(self, fetcher: SafeFetcher, blobs: BlobStore) -> None:
+    def __init__(
+        self,
+        fetcher: SafeFetcher,
+        blobs: BlobStore,
+        collectors: Mapping[str, Collector] | None = None,
+    ) -> None:
         self._fetcher = fetcher
         self._blobs = blobs
+        self._collectors = dict(collectors or {})
 
     def run(self, session: Session, job: ClaimedJob) -> None:
         source = session.get(Source, job.source_id)
@@ -119,6 +128,11 @@ class FetchSourceHandler:
         source.last_attempt_at = now
         source.updated_at = now
         session.commit()  # make "fetching" visible while the request runs
+
+        collector = self._collectors.get(source.retrieval_method)
+        if collector is not None:
+            self._collect(session, source, collector, log)
+            return
 
         result = self._fetcher.fetch(source.submitted_url, purpose="page")
         stored = self._blobs.put_bytes(result.body, max_bytes=len(result.body))
@@ -160,6 +174,33 @@ class FetchSourceHandler:
         source.updated_at = captured_at
         logger.info(
             "source captured",
+            extra=log | {"sha256": stored.sha256, "parse_status": document.parse_status},
+        )
+
+    def _collect(self, session: Session, source: Source, collector: Collector, log: dict) -> None:
+        collected = collector.collect(session, source)
+        stored = self._blobs.put_bytes(collected.body, max_bytes=len(collected.body))
+        captured_at = utcnow()
+        document = Document(
+            source_id=source.id,
+            case_id=source.case_id,
+            captured_at=captured_at,
+            http_status=200,
+            content_type=collected.content_type,
+            byte_size=stored.size,
+            content_sha256=stored.sha256,
+            storage_key=stored.key,
+        )
+        session.add(document)
+        _record_extraction(session, document, source, lambda: collected.extraction, log)
+        source.final_url = collected.final_url
+        source.status = SourceStatus.CAPTURED.value
+        source.error_code = None
+        source.error_detail = None
+        source.first_collected_at = source.first_collected_at or captured_at
+        source.updated_at = captured_at
+        logger.info(
+            "source collected",
             extra=log | {"sha256": stored.sha256, "parse_status": document.parse_status},
         )
 

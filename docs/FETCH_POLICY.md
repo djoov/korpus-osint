@@ -1,7 +1,7 @@
 # Fetch Policy — Korpus
 
 - Status: **Accepted** (2026-11-11). Implemented for manual URLs in Milestone 2B (`backend/app/ingestion/`), for uploads in 2C (`backend/app/sources/upload.py`), and for feeds in 2D (`backend/app/feeds/`).
-- Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, and articles linked from feeds. Later adapters (GDELT, Wikidata) must use the same fetcher.
+- Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, articles linked from feeds, and discovery provider APIs (`OSINT_DESIGN.md`; Wikidata since Milestone 5A). Every adapter uses the same fetcher.
 
 Fetched content and uploads are **untrusted input**. They are stored and parsed as data, never executed, rendered as HTML, or followed as instructions.
 
@@ -53,12 +53,13 @@ The size limit is enforced while streaming the **decoded** body, so a compressed
 |---|---|
 | Manual URL, feed article | `text/html`, `application/xhtml+xml`, `text/plain`, `application/pdf` |
 | Feed URL | `application/rss+xml`, `application/atom+xml`, `application/xml`, `text/xml` |
+| Provider API (`api`, 5A) | `application/json`, `application/rdap+json`; the body must start with `{` or `[`; at most 5 MB |
 | Upload | `application/pdf`, `text/plain` |
 
 The declared `Content-Type` is not trusted alone. The body is sniffed: PDF must start with `%PDF-`; text must decode and contain no NUL bytes; HTML/XML must look like markup. A mismatch → `unsupported_content_type`.
 
 ## 6. Request identity and state
-- `User-Agent: Korpus/<version> (local investigative research tool)`.
+- `User-Agent: Korpus/<version> (local investigative research tool)`. When `KORPUS_CONTACT` is set (a URL or e-mail address), it is appended: `(local investigative research tool; <contact>)`. Wikimedia asks automated clients for a contact; the setting is empty by default (`OSINT_DESIGN.md` §11 Q3).
 - No cookies are sent or stored; every fetch uses a fresh client without a cookie jar. Browser cookies and sessions never reach the backend.
 - No `Authorization` or other credentials. Korpus does not fetch content behind logins or paywalls; a `401`/`403`/`402` is recorded as a failure, not worked around.
 - No JavaScript execution and no headless browser. Pages that need JavaScript to show content are captured as-is and may extract to `empty`.
@@ -67,6 +68,14 @@ The declared `Content-Type` is not trusted alone. The body is sniffed: PDF must 
 - **robots.txt** is checked for every fetch (cached per host for 1 hour). Disallowed → `blocked_by_robots`, not retried. If robots.txt cannot be fetched (4xx), fetching is allowed; on 5xx or timeout, the fetch is retried later.
 - **Politeness**: at most one request per host per second from the worker.
 - **`429` / `503`** honor `Retry-After` (capped at 1 hour) and count as transient.
+
+### 7.1 Documented APIs (accepted 2026-11-26)
+robots.txt is written for crawlers of web pages. Some operators disallow their API paths there while documenting the same API for automated clients under their own rules. Wikidata's robots.txt disallows `/w/` and `/wiki/Special:` for every agent, yet Wikimedia documents `https://www.wikidata.org/w/api.php` for clients that identify themselves, keep a modest request rate, and honor `Retry-After` ([API:Etiquette](https://www.mediawiki.org/wiki/API:Etiquette)).
+
+- Only endpoints listed in `backend/app/ingestion/apis.py` skip the robots.txt check: exact `https` host and path, default port. Today that is Wikidata's `api.php` alone.
+- The exemption applies only to `api` fetches made by a discovery adapter. A page fetch of the same URL, or any other path on the host, is still checked (`blocked_by_robots`).
+- Every other rule of this policy still applies, plus the provider's own: one request in flight per provider, a minimum gap (Wikidata 1 s), and a cool-down after `429` or a `maxlag`/`ratelimited` answer (`OSINT_DESIGN.md` §4).
+- Adding an endpoint to the list is a policy change and needs the project owner's approval.
 
 ## 8. Errors and retries
 

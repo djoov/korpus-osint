@@ -18,7 +18,10 @@ from app.sources.service import SourceNotFound
 
 logger = logging.getLogger("korpus.ingest")
 
-FETCHABLE_TYPES = frozenset({SourceType.WEB_PAGE.value, SourceType.RSS_ITEM.value})
+# Sources that can be fetched or collected again (retry, refetch).
+FETCHABLE_TYPES = frozenset(
+    {SourceType.WEB_PAGE.value, SourceType.RSS_ITEM.value, SourceType.WIKIDATA_ENTITY.value}
+)
 
 
 class CaptureInProgress(ApiError):

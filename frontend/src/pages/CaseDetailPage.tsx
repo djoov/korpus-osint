@@ -8,6 +8,7 @@ import { AddMaterial, type MaterialKind } from "../components/AddMaterial";
 import { AskPanel } from "../components/AskPanel";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { CaseForm } from "../components/CaseForm";
+import { DiscoverPanel } from "../components/DiscoverPanel";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { FeedsSection } from "../components/FeedsSection";
 import { Icon, type IconName } from "../components/Icon";
@@ -16,11 +17,12 @@ import { SourcesSection } from "../components/SourcesSection";
 import { formatDateTime, formatRelative } from "../format";
 import { describeProblem } from "../problems";
 
-type Tab = "sources" | "feeds" | "ask";
+type Tab = "sources" | "discover" | "feeds" | "ask";
 
-/** The case's work in order: collect (sources, optionally feeds), then ask. */
+/** The case's work in order: collect (sources, optionally discovery and feeds), then ask. */
 const STEPS: { id: Tab; label: string; hint: string; icon: IconName }[] = [
   { id: "sources", label: "Sources", hint: "Add and process documents", icon: "file" },
+  { id: "discover", label: "Discover", hint: "Optional: look up entities", icon: "search" },
   { id: "feeds", label: "Feeds", hint: "Optional: follow RSS sites", icon: "rss" },
   { id: "ask", label: "Ask", hint: "Question the evidence", icon: "chat" },
 ];
@@ -130,11 +132,12 @@ export function CaseDetailPage() {
   const [searchParams] = useSearchParams();
   const requested = searchParams.get("tab");
   const [tab, setTab] = useState<Tab>(
-    requested === "feeds" || requested === "ask" ? requested : "sources",
+    requested === "discover" || requested === "feeds" || requested === "ask" ? requested : "sources",
   );
   const [refreshKey, setRefreshKey] = useState(0);
   const [sourceCount, setSourceCount] = useState<number | null>(null);
   const [feedCount, setFeedCount] = useState<number | null>(null);
+  const [discoverCount, setDiscoverCount] = useState<number | null>(null);
   const [askCount, setAskCount] = useState<number | null>(null);
   const refresh = useCallback(() => setRefreshKey((n) => n + 1), []);
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
@@ -196,7 +199,12 @@ export function CaseDetailPage() {
   if (!kase) return <p className="muted">Loading…</p>;
 
   const archived = kase.status === "archived";
-  const counts: Record<Tab, number | null> = { sources: sourceCount, feeds: feedCount, ask: askCount };
+  const counts: Record<Tab, number | null> = {
+    sources: sourceCount,
+    discover: discoverCount,
+    feeds: feedCount,
+    ask: askCount,
+  };
 
   return (
     <section className="case-page">
@@ -297,6 +305,14 @@ export function CaseDetailPage() {
           archived={archived}
           refreshKey={refreshKey}
           onCount={setSourceCount}
+        />
+      </div>
+      <div role="tabpanel" id="panel-discover" aria-labelledby="tab-discover" hidden={tab !== "discover"}>
+        <DiscoverPanel
+          caseId={kase.id}
+          archived={archived}
+          onSourcesChanged={refresh}
+          onCount={setDiscoverCount}
         />
       </div>
       <div role="tabpanel" id="panel-ask" aria-labelledby="tab-ask" hidden={tab !== "ask"}>

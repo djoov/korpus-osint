@@ -11,7 +11,7 @@ The infographic in the repository root (`Korpus System Architecture Infographic.
 - **Storage** is used by every component, not only after intelligence processing: sources are stored as soon as they are collected, and RAG reads from storage.
 - **Evidence vault** is the content-addressed file store (ADR-0005) together with each capture's provenance in PostgreSQL (URL, collection time, SHA-256, extracted text).
 - **Cloud LLMs:** Groq and Gemini answer questions when their API keys are set, with local Ollama as the fallback (ADR-0007, trial phase). Only the question and the excerpts given to the model are sent; every answer names its provider.
-- **OSINT sources:** RSS and manual URLs exist (Wikipedia pages can be added as URLs); GDELT, Wikidata, and OpenOSINT are Phase 5. urlscan and the Internet Archive are not planned.
+- **OSINT sources:** RSS and manual URLs exist (Wikipedia pages can be added as URLs). Wikidata entity lookup is implemented (Phase 5A, `OSINT_DESIGN.md`); RDAP (the fitting OpenOSINT check) and GDELT follow in 5B and 5C. urlscan and the Internet Archive are not planned.
 
 Implementation status per phase: `IMPLEMENTATION_PLAN.md`.
 

@@ -4,7 +4,8 @@ from collections.abc import Mapping
 
 from app.core.config import Settings
 from app.feeds.poller import PollFeedHandler
-from app.ingestion.fetcher import FetchLimits, SafeFetcher
+from app.ingestion.collect import Collector
+from app.ingestion.fetcher import FetchLimits, SafeFetcher, user_agent
 from app.ingestion.handlers import FetchSourceHandler, ParseDocumentHandler
 from app.ingestion.robots import RobotsCache
 from app.jobs.models import JobKind
@@ -27,7 +28,8 @@ def build_fetcher(settings: Settings) -> SafeFetcher:
             max_html_bytes=settings.fetch_max_html_bytes,
             max_pdf_bytes=settings.fetch_max_pdf_bytes,
             max_feed_bytes=settings.fetch_max_feed_bytes,
-        )
+        ),
+        user_agent=user_agent(settings.contact),
     )
     fetcher.robots = RobotsCache(fetcher)  # robots.txt itself is fetched without a robots check
     return fetcher
@@ -41,12 +43,15 @@ def build_handlers(
     generation: ProviderChain,
     gate: ModelGate,
     answer_progress: AnswerProgress | None = None,
+    *,
+    fetcher: SafeFetcher | None = None,
+    collectors: Mapping[str, Collector] | None = None,
 ) -> Mapping[str, JobHandler]:
-    # One fetcher for every kind, so the per-host politeness delay and the robots.txt
-    # cache are shared between article fetches and feed polls.
-    fetcher = build_fetcher(settings)
+    # One fetcher for every kind (and for discovery lookups in requests), so the per-host
+    # politeness delay and the robots.txt cache are shared.
+    fetcher = fetcher or build_fetcher(settings)
     return {
-        JobKind.FETCH_SOURCE.value: FetchSourceHandler(fetcher, blobs),
+        JobKind.FETCH_SOURCE.value: FetchSourceHandler(fetcher, blobs, collectors),
         JobKind.PARSE_DOCUMENT.value: ParseDocumentHandler(blobs, settings.parse_max_pdf_pages),
         JobKind.POLL_FEED.value: PollFeedHandler(fetcher, settings.feed_max_entries_per_poll),
         JobKind.INDEX_DOCUMENT.value: IndexDocumentHandler(embeddings, progress, gate=gate),

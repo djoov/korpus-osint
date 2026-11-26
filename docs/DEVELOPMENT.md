@@ -26,6 +26,7 @@ Korpus/
 │   │   ├── cases/       case model, schemas, service, router
 │   │   ├── core/        settings, logging, errors, request guards
 │   │   ├── db/          declarative base, engine/session, model registry
+│   │   ├── discovery/   OSINT discovery: adapter contract, limiter, providers (Wikidata), API
 │   │   ├── feeds/       RSS/Atom feeds: model, parser, poll job, API
 │   │   ├── ingestion/   safe fetcher, robots.txt, URL policy, text extraction, job handlers
 │   │   ├── jobs/        job table, queue operations, worker threads (ADR-0006)
@@ -122,6 +123,11 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | GET | `/api/cases/{id}/feeds?limit&offset` | A case's feeds with the last poll's result, source count, and latest poll job. |
 | POST | `/api/cases/{id}/feeds` `{"url": "…"}` | Register an RSS or Atom feed: `202` and a queued first poll, or `200` with `"duplicate": true`. Same URL rules as sources. |
 | GET | `/api/feeds/{id}` | One feed. |
+| GET | `/api/discovery/providers` | Discovery providers, the host each sends queries to, and any cool-down. |
+| POST | `/api/cases/{id}/discovery/searches` `{"provider": "wikidata", "query": "…", "params": {"language": "id"}}` | Look something up (`201`) and store the search with its results; a provider failure is a search with `status: failed`. The query is sent to the provider. |
+| GET | `/api/cases/{id}/discovery/searches?provider&limit&offset` | The case's searches, newest first (the collection log). |
+| GET | `/api/discovery/searches/{id}` | One search with its results; `source_id` marks results already in the case. |
+| POST | `/api/discovery/results/{id}/add` | Make a result a source (`202`, collection queued), or `200` with `"duplicate": true`. |
 | POST | `/api/feeds/{id}/poll` | Poll now (`202`). `409 poll_in_progress` while a poll is queued or running. |
 
 ### How a URL is fetched
@@ -134,6 +140,11 @@ The worker follows `FETCH_POLICY.md`: robots.txt first, then the page. The host 
 4. The source is `captured` at once. A `parse_document` job extracts the text; the list and source page update when it finishes.
 
 PDF text comes from PDFium (`pypdfium2`). Pages are joined with a form feed, which the text viewer shows as page markers. A PDF with no text layer (a scan) ends as `empty` ("No text found"); OCR is not part of the MVP. Password-protected PDFs, unreadable files, and PDFs over `KORPUS_PARSE_MAX_PDF_PAGES` end as `failed` with the reason in `parse_error`. The PDF's title and author fill empty source fields; its creation date is not a publication date and is not used as one. The file name is shown but never used as a path or written to logs.
+
+### How a Wikidata item is looked up and added
+1. **Discover → Entities** sends the search words to Wikidata's `wbsearchentities` (Indonesian or English) and shows up to 10 candidates with their descriptions. Several items often share a name; the user picks one.
+2. **Add to case** creates a `wikidata_entity` source and queues `fetch_source`. The job fetches the item, keeps only the allowlisted statements (for people only public roles; `OSINT_DESIGN.md` §6), fetches the labels of linked items, stores the filtered JSON, and renders the text that is indexed and cited. The text starts with "Wikidata statements (crowd-sourced, unverified)" and ends with the item URL and revision.
+3. Requests to Wikidata take turns, at least 1 s apart, and pause after Wikidata asks Korpus to slow down. Wikidata's robots.txt disallows its API for crawlers; Korpus uses it as a documented API (`FETCH_POLICY.md` §7.1).
 
 ### How a feed is polled
 Feeds are polled only on demand: once when registered, then whenever the user chooses **Poll now**. There is no schedule.
@@ -164,7 +175,7 @@ uv run alembic downgrade -1            # undo the last migration
 - **Original files** (uploads, fetched pages) live in `KORPUS_STORAGE_DIR` (default `data/storage`), named by their SHA-256 (ADR-0005). A backup needs both this folder and the database. If a file goes missing, the source page shows "Original file missing".
 - **Background jobs** run in worker threads inside the backend process (ADR-0006). Jobs are rows in `ingestion_job`, so they survive restarts; a job interrupted by a crash is picked up again after its 5-minute lease expires.
 - Inspect the queue: `SELECT kind, status, attempts, error_code, next_attempt_at FROM ingestion_job ORDER BY created_at DESC LIMIT 20;`
-- Handlers exist for `fetch_source`, `parse_document`, `poll_feed`, and `index_document`. A job of any other kind fails with `no_handler`. Only one `index_document` job runs at a time, so the other worker thread keeps fetching and parsing while a document is indexed. All fetching jobs share one fetcher, so the one-request-per-second-per-host limit covers feed polls and article fetches together.
+- Handlers exist for `fetch_source` (which hands Wikidata sources to the Wikidata collector), `parse_document`, `poll_feed`, `index_document`, and `answer_inquiry`. A job of any other kind fails with `no_handler`. Only one `index_document` job runs at a time, so the other worker thread keeps fetching and parsing while a document is indexed. All fetching jobs share one fetcher, so the one-request-per-second-per-host limit covers feed polls and article fetches together.
 - PDF parsing takes turns across worker threads (PDFium is not thread-safe). A 194-page, 2.8 MB PDF parses in about one second.
 
 ### Embeddings (Ollama)
@@ -226,7 +237,8 @@ What is covered:
 - Frontend questions: asking with the client header and polling until answered, citation buttons opening the passage with a link that highlights it in the source text, unsupported statements marked, all retrieved passages with given/cited state, each insufficient-evidence reason explained, uncited model text collapsed, removed references and cut-off answers, failures, switching between questions, archived cases read-only, notice when no model can answer, the cited passage marked on the source page.
 - Frontend indexing: status through Indexing to Indexed in the list, indexed count and Retry failed indexing, chunk view with paging, progress while indexing with Fetch again still available, failure reason and Retry indexing, same-text explanation, paused notice on the case page.
 - Frontend interface: source search and status filters with counts, "Add material" switching and file drop (one file at a time), case page tabs with counts and a hidden inactive panel, breadcrumb with the case name, "Open original" link attributes, find-in-text (literal matching, current mark, next and Enter, no matches), plain-language error codes and job kinds, relative times, http(s)-only links.
-- Frontend: API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), Feeds (add, refused address, duplicate, Poll now, refresh of the sources list when a poll ends, failure reason, read-only when archived), polling that stops when work (including text extraction) is done, Retry and Fetch again.
+- Discovery (5A): limiter (gap, cool-down, bounded wait, one request in flight); Wikidata allowlists (people keep public roles only; personal properties, accounts, images, deprecated and unknown values dropped), time precisions, rendering, label batches of 50, `maxlag` not sent, error mapping (429 with `Retry-After`, errors with status 200, malformed answers, unreachable), robots.txt exemption only for the listed API and only for `api` fetches, contact in the User-Agent, no query text in logs; `api` fetch purpose (JSON only, size limit, `Accept` is not a conditional header); end to end: search stored with results, history, provider failure recorded and isolated from the rest of the case, validation, archived and unknown cases, add to case with "Found via", collection and indexing queued, the stored capture holds only allowlisted fields, duplicates across searches, failed collection and retry; migration `0010`.
+- Frontend: Discover step (search with language and the notice of where the query goes, results with Wikidata links, add to case then "In this case", failed search explained, read-only when archived). API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), Feeds (add, refused address, duplicate, Poll now, refresh of the sources list when a poll ends, failure reason, read-only when archived), polling that stops when work (including text extraction) is done, Retry and Fetch again.
 
 ## Configuration
 
@@ -251,6 +263,9 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_PARSE_MAX_PDF_PAGES` | `2000` | Larger PDFs are stored but not parsed (`parse_status: failed`). |
 | `KORPUS_FETCH_MAX_FEED_BYTES` | 5 MB | Feed document size limit. |
 | `KORPUS_FEED_MAX_ENTRIES_PER_POLL` | `50` | Newest entries taken per poll. |
+| `KORPUS_CONTACT` | empty | URL or e-mail address appended to the User-Agent, for providers that ask for a contact (Wikimedia). |
+| `KORPUS_WIKIDATA_MIN_INTERVAL_S` | `1.0` | Minimum gap between Wikidata requests (0.2–60). |
+| `KORPUS_DISCOVERY_MAX_WAIT_S` | `10` | How long a lookup in a request waits for its provider's turn before answering `provider_rate_limited`. |
 | `KORPUS_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL: scheme, host, port only. |
 | `KORPUS_OLLAMA_ALLOW_REMOTE` | `false` | `true` permits a non-loopback Ollama. Case text is then sent to that machine. |
 | `KORPUS_OLLAMA_TIMEOUT_S` | `180` | Per embedding request; covers loading the model. |

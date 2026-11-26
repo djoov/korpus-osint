@@ -99,6 +99,22 @@ const PROBLEMS: Record<string, Problem> = {
   },
   context_too_small: { title: "The model's context is smaller than configured" },
   inquiry_missing: { title: "The question no longer exists" },
+  // Discovery providers (OSINT_DESIGN.md §4)
+  provider_timeout: { title: "The provider took too long to answer", hint: "Try again later." },
+  provider_unavailable: {
+    title: "The provider could not be reached",
+    hint: "Check the internet connection, or try again later.",
+  },
+  provider_rate_limited: {
+    title: "The provider asked Korpus to slow down",
+    hint: "Wait a moment and try again. Korpus keeps to each provider's limits.",
+  },
+  provider_query_rejected: { title: "The provider refused the query", hint: "Change the search words." },
+  provider_response_invalid: { title: "The provider returned an unusable answer" },
+  entity_not_found: {
+    title: "The item no longer exists at the provider",
+    hint: "It may have been merged or deleted. Search again.",
+  },
 };
 
 export function describeProblem(code: string): Problem {

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, undefer
 
 from app.cases.service import get_case
 from app.core.errors import ApiError
+from app.discovery.models import DiscoveryResult, DiscoverySearch
 from app.jobs.models import IngestionJob
 from app.rag.indexing import IndexProgress
 from app.rag.models import Chunk, ChunkEmbedding
@@ -17,6 +18,7 @@ from app.sources.models import Document, IndexStatus, Source
 from app.sources.schemas import (
     DocumentRead,
     DocumentText,
+    FoundVia,
     IndexProgressRead,
     JobRead,
     SourceDetail,
@@ -152,12 +154,35 @@ def get_source_detail(
         methods = {document_id: (chunker, model) for document_id, chunker, model in firsts}
     return SourceDetail(
         **_fields(source, SourceDetail),
+        found_via=_found_via(session, source),
         documents=[
             _document_read(d, blobs, chunk_counts.get(d.id, 0), progress, methods.get(d.id))
             for d in documents
         ],
         latest_job=JobRead.model_validate(jobs[0]) if jobs else None,
         jobs=[JobRead.model_validate(j) for j in reversed(jobs)],
+    )
+
+
+def _found_via(session: Session, source: Source) -> FoundVia | None:
+    if source.discovery_result_id is None:
+        return None
+    row = session.execute(
+        select(DiscoveryResult, DiscoverySearch)
+        .join(DiscoverySearch, DiscoverySearch.id == DiscoveryResult.search_id)
+        .where(DiscoveryResult.id == source.discovery_result_id)
+    ).first()
+    if row is None:
+        return None
+    result, search = row
+    return FoundVia(
+        search_id=search.id,
+        provider=search.provider,
+        adapter=search.adapter,
+        query=search.query,
+        searched_at=search.created_at,
+        rank=result.rank,
+        external_id=result.external_id,
     )
 
 

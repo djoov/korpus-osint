@@ -59,6 +59,7 @@ erDiagram
 | `note` | analysis (human) | unscheduled | Sketch |
 | `ingestion_job` | application | 2 | Implemented (2A, ADR-0006) |
 | `feed`, `source.feed_id` | source acquisition | 2 | Implemented (2D, §5.9) |
+| `discovery_search`, `discovery_result`, `source.discovery_result_id` | source acquisition | 5 | Implemented (5A, §5.10) |
 
 ## 4. Source vs Document
 
@@ -92,8 +93,8 @@ Archived cases are read-only (no edits, ingestion, or chat) but stay viewable. R
 |---|---|---|
 | `id` | uuid PK | |
 | `case_id` | uuid FK → investigation_case | |
-| `source_type` | text | `web_page` \| `rss_item` \| `news_article` (GDELT) \| `upload` |
-| `retrieval_method` | text | `manual_url` \| `rss_feed` \| `gdelt_api` \| `upload` |
+| `source_type` | text | `web_page` \| `rss_item` \| `news_article` (GDELT) \| `upload` \| `wikidata_entity` \| `rdap_record` (Phase 5) |
+| `retrieval_method` | text | `manual_url` \| `rss_feed` \| `gdelt_api` \| `upload` \| `wikidata_api` \| `rdap` (Phase 5) |
 | `adapter` | text, null | adapter name + version that collected it, e.g. `rss/0.1` |
 | `submitted_url` | text, null | exactly what the user or adapter supplied |
 | `canonical_url` | text, null | normalized URL used for de-duplication (rules in `FETCH_POLICY.md`, Phase 2) |
@@ -230,6 +231,44 @@ Constraint `UNIQUE (case_id, canonical_url)`.
 - (2D) `rss_item` sources also take `source_name` from the feed title and `adapter = rss/0.1`. Atom `updated` is not a publication date: only `published` (or Dublin Core `date`) fills `published_at`; `updated` is used only to pick the newest entries. A bare e-mail address in RSS `<author>` is not stored.
 - (2D) An entry whose canonical URL is already a source in the case is not added again and the existing source is not changed (its `feed_id` stays as it was, including null for a URL added by hand).
 - (2D) `feed.last_new_items` counts sources the last successful poll added; `last_seen_items` counts entries in the feed. After `304 Not Modified`, `last_new_items = 0` and `last_seen_items` keeps its previous value. `etag`/`last_modified` are updated only by a successful poll.
+
+### 5.10 Phase 5 additions — **Accepted** (2026-11-26)
+Design and reasons: `OSINT_DESIGN.md` §9 and §12.
+
+**a) `discovery_search`**: one query sent to one provider for one case; the collection log.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `case_id` | uuid FK → investigation_case | |
+| `provider` | text | `wikidata` \| `rdap` \| `gdelt` |
+| `adapter` | text | name/version, e.g. `wikidata/0.1` |
+| `query` | text, 1–300 chars | stored locally, never logged |
+| `params` | jsonb | validated provider filters, e.g. `{"language": "id"}` |
+| `status` | text | `queued` \| `running` \| `succeeded` \| `failed` |
+| `error_code`, `error_detail` | text, null | |
+| `result_count` | int, null | |
+| `created_at`, `started_at`, `finished_at` | timestamptz | |
+
+**b) `discovery_result`**: one candidate a search returned. Not a source and not evidence (§4).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid PK | |
+| `search_id` | uuid FK → discovery_search | `UNIQUE (search_id, rank)` |
+| `case_id` | uuid FK → investigation_case | |
+| `rank` | int ≥ 1 | position in the provider's answer |
+| `external_id` | text | Q-ID, later domain, IP, or article URL |
+| `url` | text | canonical URL as a source; "already in the case" is looked up by it |
+| `title` | text, null | |
+| `details` | jsonb | only fields the provider returned |
+| `created_at` | timestamptz | |
+
+**c) `source.discovery_result_id`** (uuid FK → discovery_result, null): the result a source was added from, shown as "Found via".
+
+**d) Conventions:**
+- A `wikidata_entity` capture stores the filtered entity JSON (`content_type = application/json`, `parser = wikidata/0.1`); `extracted_text` is its plain-text rendering, which starts with "Wikidata statements (crowd-sourced, unverified)". The stored bytes contain only allowlisted fields.
+- Wikidata's `modified` time is an edit time, not a publication date, and does not fill `published_at`.
 
 ## 6. Provenance chain, end to end
 

@@ -58,13 +58,21 @@ function errorText(text: string | null): string | undefined {
 export function pipelineStages(source: SourceDetail, doc: DocumentInfo | null, now: number): Stage[] {
   const jobs = source.jobs ?? [];
   const upload = source.retrieval_method === "upload";
+  // Collected through a provider's API instead of downloading a page (OSINT_DESIGN.md §6).
+  const lookup = source.retrieval_method === "wikidata_api" ? "Wikidata" : null;
   const host = hostOf(source.final_url ?? source.submitted_url);
   const stages: Stage[] = [];
 
   stages.push({
     key: "added",
     state: "done",
-    label: upload ? "File uploaded" : source.retrieval_method === "rss_feed" ? "Found in an RSS feed" : "URL added",
+    label: upload
+      ? "File uploaded"
+      : source.retrieval_method === "rss_feed"
+        ? "Found in an RSS feed"
+        : lookup
+          ? `Added from a ${lookup} search`
+          : "URL added",
     detail: upload ? (source.original_filename ?? undefined) : (source.submitted_url ?? undefined),
   });
 
@@ -77,7 +85,11 @@ export function pipelineStages(source: SourceDetail, doc: DocumentInfo | null, n
     stages.push({
       key: "collect",
       state: "done",
-      label: upload ? "Stored the original file" : `Downloaded from ${host ?? "the site"}`,
+      label: upload
+        ? "Stored the original file"
+        : lookup
+          ? `Looked up in ${lookup}; kept only the allowed statements`
+          : `Downloaded from ${host ?? "the site"}`,
       detail: [
         doc.http_status !== null && `HTTP ${doc.http_status}`,
         doc.content_type,
@@ -92,7 +104,7 @@ export function pipelineStages(source: SourceDetail, doc: DocumentInfo | null, n
     stages.push({
       key: "collect",
       state: "failed",
-      label: "Download failed",
+      label: lookup ? `${lookup} lookup failed` : "Download failed",
       detail: source.error_code ? describeProblem(source.error_code).title : undefined,
     });
   } else {
@@ -100,8 +112,14 @@ export function pipelineStages(source: SourceDetail, doc: DocumentInfo | null, n
     stages.push({
       key: "collect",
       state: running ? "running" : "waiting",
-      label: running ? `Downloading from ${host ?? "the site"}` : "Download the page or file",
-      detail: running ? "Checking the address, robots.txt, size and type limits." : undefined,
+      label: lookup
+        ? running
+          ? `Looking up the item in ${lookup}`
+          : `Look up the item in ${lookup}`
+        : running
+          ? `Downloading from ${host ?? "the site"}`
+          : "Download the page or file",
+      detail: running && !lookup ? "Checking the address, robots.txt, size and type limits." : undefined,
       seconds: running ? seconds(fetchJob, now) : null,
     });
   }

@@ -33,6 +33,8 @@ class SourceType(StrEnum):
     RSS_ITEM = "rss_item"
     NEWS_ARTICLE = "news_article"
     UPLOAD = "upload"
+    WIKIDATA_ENTITY = "wikidata_entity"  # OSINT_DESIGN.md §6
+    RDAP_RECORD = "rdap_record"  # OSINT_DESIGN.md §7 (Milestone 5B)
 
 
 class RetrievalMethod(StrEnum):
@@ -40,6 +42,8 @@ class RetrievalMethod(StrEnum):
     RSS_FEED = "rss_feed"
     GDELT_API = "gdelt_api"
     UPLOAD = "upload"
+    WIKIDATA_API = "wikidata_api"
+    RDAP = "rdap"
 
 
 class SourceStatus(StrEnum):
@@ -82,6 +86,8 @@ class Source(Base):
     original_filename: Mapped[str | None] = mapped_column(Text)
     # The feed that produced an `rss_item` source (DATA_MODEL.md §5.9 b).
     feed_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feed.id"))
+    # The discovery result the user added it from: how it was found (OSINT_DESIGN.md §9).
+    discovery_result_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("discovery_result.id"))
     status: Mapped[str] = mapped_column(Text, default=SourceStatus.PENDING.value)
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
@@ -103,6 +109,7 @@ class Source(Base):
         ),
         Index(None, "case_id", "created_at"),
         Index(None, "feed_id"),
+        Index(None, "discovery_result_id"),
     )
 
 

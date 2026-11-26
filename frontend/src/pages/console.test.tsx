@@ -51,7 +51,7 @@ function serve(overrides: { cases?: () => Response } = {}) {
     if (call.url.startsWith("/api/cases?")) {
       return overrides.cases ? overrides.cases() : json({ items: [kase], total: 1, limit: 50, offset: 0 });
     }
-    if (/\/(sources|feeds|inquiries)\?/.test(call.url)) return json(empty);
+    if (/\/(sources|feeds|inquiries|discovery\/searches)\?/.test(call.url)) return json(empty);
     if (call.url.startsWith(`/api/cases/${kase.id}`)) return json(kase);
     return json({ error: { code: "not_found", message: "No." } }, 404);
   });
@@ -143,10 +143,15 @@ describe("Case workflow", () => {
 
     await screen.findByRole("tab", { name: "Ask 0" }); // counts arrive with the panels
     const steps = within(screen.getByRole("tablist", { name: "Case workflow" })).getAllByRole("tab");
-    expect(steps.map((s) => s.getAttribute("aria-label"))).toEqual(["Sources 0", "Feeds 0", "Ask 0"]);
+    expect(steps.map((s) => s.getAttribute("aria-label"))).toEqual([
+      "Sources 0",
+      "Discover 0",
+      "Feeds 0",
+      "Ask 0",
+    ]);
     expect((await screen.findByRole("note")).textContent).toContain("Add your first source below");
     // "Add material" belongs to the Sources step, not to Ask.
-    fireEvent.click(steps[2] as HTMLElement);
+    fireEvent.click(steps[3] as HTMLElement);
     const ask = document.getElementById("panel-ask") as HTMLElement;
     expect(within(ask).queryByRole("heading", { name: "Add material" })).toBeNull();
     const sources = document.getElementById("panel-sources") as HTMLElement;

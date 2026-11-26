@@ -109,7 +109,7 @@ Design (Accepted 2026-11-17): `RAG_DESIGN.md` Part 2 (spike results, retrieval, 
 | 4C | Answer progress view (steps, streamed draft); cloud answering with Groq and Gemini and the local model as fallback (ADR-0007, trial phase) | Implemented (2026-11-17); live check passed (`RAG_DESIGN.md` §11.1) |
 | 4D | Usability, requested by the project owner: "behind the scenes" processing timeline on the source page (`RAG_DESIGN.md` §6); console layout with a case sidebar, numbered case workflow (Sources, Feeds, Ask) with a next-step hint, a system status page, and an inspector beside each answer (Questions, Passage, Evidence) | Implemented (timeline 2026-11-17; console layout and inspector 2026-11-18) |
 
-Current test count: 636 backend and 87 frontend tests pass.
+Current test count: 713 backend and 91 frontend tests pass (after Milestone 5A).
 
 Deliverables:
 - Case-scoped semantic retrieval.
@@ -132,7 +132,7 @@ Scope decisions (§11): discovery searches and results are persisted as the coll
 
 | Milestone | Scope | Status |
 |---|---|---|
-| 5A | Discovery tables, adapter contract, provider limiter, `api` fetch purpose, Discover step; Wikidata lookup and `wikidata_entity` sources; "Found via" on the source page | In progress |
+| 5A | Discovery tables, adapter contract, provider limiter, `api` fetch purpose, Discover step; Wikidata lookup and `wikidata_entity` sources; "Found via" on the source page | Implemented (2026-11-26); live check passed (`OSINT_DESIGN.md` §12) |
 | 5B | RDAP lookup and `rdap_record` sources; Providers panel on the system page | Planned |
 | 5C | GDELT steady-limit check, GDELT news search as a best-effort background job | Planned |
 
@@ -180,6 +180,11 @@ Exit criteria:
 - Developer can inspect ingestion, embedding, retrieval, and generation stages.
 - Logs do not expose secrets or unnecessary personal data.
 
+## Cross-cutting: threat modelling
+Status: In progress (adopted 2026-11-26 at the project owner's request). Document: `THREAT_MODEL.md`.
+
+Threat modelling is applied throughout development, benchmarked against aimlthreats.com (its questionnaire and scoring), with identifiers from OWASP Top 10 for LLM Applications 2025 and MITRE ATLAS. Every design document has a "Threats and controls" section, every milestone updates `THREAT_MODEL.md`, and at each phase boundary the owner fills in aimlthreats.com and keeps its report. Remediation items R1–R9 (`THREAT_MODEL.md` §8) are scheduled once approved.
+
 ## Task execution template
 For every task, record:
 - Goal.
@@ -187,7 +192,7 @@ For every task, record:
 - Files/modules affected.
 - Acceptance criteria.
 - Tests to run.
-- Risks.
+- Risks, including the threat review (`THREAT_MODEL.md`).
 - Documentation updates.
 
 ## Change control

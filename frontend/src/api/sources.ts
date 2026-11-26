@@ -1,6 +1,19 @@
 import { apiRequest } from "./client";
 
-export type SourceType = "web_page" | "rss_item" | "news_article" | "upload";
+export type SourceType =
+  | "web_page"
+  | "rss_item"
+  | "news_article"
+  | "upload"
+  | "wikidata_entity"
+  | "rdap_record";
+export type RetrievalMethod =
+  | "manual_url"
+  | "rss_feed"
+  | "gdelt_api"
+  | "upload"
+  | "wikidata_api"
+  | "rdap";
 export type SourceStatus = "pending" | "fetching" | "captured" | "failed";
 export type ParseStatus = "pending" | "parsed" | "empty" | "failed";
 export type JobStatus = "queued" | "running" | "succeeded" | "failed";
@@ -10,7 +23,7 @@ interface SourceBase {
   id: string;
   case_id: string;
   source_type: SourceType;
-  retrieval_method: "manual_url" | "rss_feed" | "gdelt_api" | "upload";
+  retrieval_method: RetrievalMethod;
   title: string | null;
   source_name: string | null;
   submitted_url: string | null;
@@ -84,8 +97,21 @@ export interface DocumentInfo {
   created_at: string;
 }
 
+/** The discovery search a source was added from (docs/OSINT_DESIGN.md §9). */
+export interface FoundVia {
+  search_id: string;
+  provider: string;
+  adapter: string;
+  query: string;
+  searched_at: string;
+  /** Position in the provider's answer, from 1. */
+  rank: number;
+  external_id: string;
+}
+
 export interface SourceDetail extends SourceBase {
   adapter: string | null;
+  found_via?: FoundVia | null;
   canonical_url: string | null;
   final_url: string | null;
   author: string | null;
@@ -178,7 +204,12 @@ export function isInProgress(
 }
 
 export function canFetch(s: { source_type: SourceType; submitted_url: string | null }): boolean {
-  return (s.source_type === "web_page" || s.source_type === "rss_item") && !!s.submitted_url;
+  return (
+    (s.source_type === "web_page" ||
+      s.source_type === "rss_item" ||
+      s.source_type === "wikidata_entity") &&
+    !!s.submitted_url
+  );
 }
 
 export const POLL_MS = 2000;

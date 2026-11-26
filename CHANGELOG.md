@@ -4,6 +4,22 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — threat modelling
+- `docs/THREAT_MODEL.md`: AI/ML threat model benchmarked against aimlthreats.com (its eight-section questionnaire answered for Korpus with evidence, its risk formula), with identifiers checked against OWASP Top 10 for LLM Applications 2025 and MITRE ATLAS v5.6.0. 20 threats scored; highest: indirect prompt injection through collected content (T01), RAG poisoning (T03), misinformation (T04), cloud data disclosure (T05, accepted), excerpt label forging (T02). Remediation backlog R1–R9 awaits approval.
+- Process: threat review in every design document and milestone (`CLAUDE.md` workflow and definition of done, `IMPLEMENTATION_PLAN.md`).
+- Recorded limits of the tool: its generated report did not reflect the answers entered (they reset between pages), and some ATLAS labels it shows differ from MITRE ATLAS.
+
+### Added — Wikidata discovery (Phase 5, Milestone 5A)
+- **Discover** step in the case workflow, between Sources and Feeds: look up an organization, person, or place in Wikidata (Indonesian or English), see up to 10 candidates with their descriptions, and **Add to case**. The form says that the search words are sent to Wikidata.
+- An added item becomes a `wikidata_entity` source: Korpus keeps only allowlisted statements (for people only public roles: positions, party, employer, memberships, occupation; never birth, family, residence, religion, accounts, or images), stores that filtered answer, and indexes a plain-text rendering that says it is crowd-sourced and unverified and names the item's revision. Questions can then cite it.
+- Every search is kept with its results (the collection log); the source page shows **Found via** (search words, result position, item, date). Retry and Fetch again work for Wikidata sources.
+- Discovery API: `GET /api/discovery/providers`, `POST`/`GET /api/cases/{id}/discovery/searches`, `GET /api/discovery/searches/{id}`, `POST /api/discovery/results/{id}/add`. Migration `0010`.
+- Per-provider limiter (one request in flight, 1 s gap for Wikidata, cool-down after a 429 or `maxlag`). A provider failure is recorded on its search and does not affect the rest of the case.
+- `KORPUS_CONTACT` (optional URL or e-mail address in the User-Agent), `KORPUS_WIKIDATA_MIN_INTERVAL_S`, `KORPUS_DISCOVERY_MAX_WAIT_S`.
+
+### Changed — fetch policy
+- `FETCH_POLICY.md` §7.1 (approved 2026-11-26): robots.txt is not applied to documented API endpoints listed in `backend/app/ingestion/apis.py` (today only Wikidata's `api.php`), and only for API calls by a discovery adapter; pages are still checked. New `api` fetch purpose: JSON only, at most 5 MB.
+
 ### Docs
 - Phase 5 design accepted (2026-11-26): `docs/OSINT_DESIGN.md`, with live spike results for the GDELT DOC API, Wikidata, and RDAP, the discovery adapter contract and per-provider rate limits, the OpenOSINT module evaluation, and the owner's decisions (milestones reordered to Wikidata, RDAP, then GDELT, because GDELT refused most requests in the spike).
 - README and `IMPLEMENTATION_PLAN.md` brought up to date: cloud answering, the answer progress view, the processing timeline, and the console layout (milestone 4D); Phase 7's pipeline status UI marked as started.

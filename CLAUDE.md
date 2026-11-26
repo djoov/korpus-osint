@@ -85,10 +85,10 @@ Before implementing a feature:
 1. Read this file and relevant `docs/` documents.
 2. Inspect the repository and existing implementation.
 3. Summarize the intended change and affected modules.
-4. Identify risks and test cases.
+4. Identify risks and test cases, including a threat review against `docs/THREAT_MODEL.md` (benchmark: aimlthreats.com; identifiers from OWASP Top 10 for LLM Applications and MITRE ATLAS): new assets, data flows, trust boundaries, and the threats they add or change.
 5. Implement incrementally.
 6. Run relevant tests and report exact outcomes.
-7. Update documentation and changelog when appropriate.
+7. Update documentation and changelog when appropriate, and update `docs/THREAT_MODEL.md` in the same change (questionnaire answers, threat register, milestone review, backlog).
 
 Do not implement unrelated phases in one task or silently change approved requirements.
 
@@ -109,4 +109,5 @@ The Markdown documentation in this repository is the primary reference for devel
 - Error and edge cases are considered.
 - No secrets or private data are exposed.
 - Documentation is updated where needed.
+- `docs/THREAT_MODEL.md` reflects the change; no new High threat is left without a control or the owner's written acceptance.
 - Final response summarizes changed files, behavior, tests, and limitations.

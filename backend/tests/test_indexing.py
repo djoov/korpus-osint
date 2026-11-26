@@ -7,6 +7,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -88,6 +89,24 @@ def parsed_document(
         ),
     )
     return document
+
+
+def legacy_source(session: Session) -> SimpleNamespace:
+    """A source inserted with only the columns of an older schema (migration tests run
+    against downgraded databases, where the ORM model has columns the table lacks)."""
+    case = make_case(session)
+    source_id = uuid.uuid4()
+    url = f"https://example.org/{source_id.hex[:8]}"
+    session.execute(
+        text(
+            "INSERT INTO source (id, case_id, source_type, retrieval_method, submitted_url,"
+            " canonical_url, status, created_at, updated_at) VALUES (:id, :case_id,"
+            " 'web_page', 'manual_url', :url, :url, 'captured', now(), now())"
+        ),
+        {"id": source_id, "case_id": case.id, "url": url},
+    )
+    session.commit()
+    return SimpleNamespace(id=source_id, case_id=case.id)
 
 
 def queue_index(session: Session, document: Document) -> None:
@@ -483,9 +502,11 @@ def test_0006_queues_indexing_for_parsed_documents(clean_db: Engine) -> None:
     run_migrations(clean_db, "0005", downgrade=True)
     try:
         with Session(clean_db) as session:
-            older = parsed_document(session)
-            newer = parsed_document(session)
-            empty = parsed_document(session, "", parse_status="empty")
+            older = parsed_document(session, source=legacy_source(session))
+            newer = parsed_document(session, source=legacy_source(session))
+            empty = parsed_document(
+                session, "", source=legacy_source(session), parse_status="empty"
+            )
             for document, minutes in ((older, 10), (newer, 5)):
                 document.captured_at = document.captured_at - timedelta(minutes=minutes)
             session.commit()
