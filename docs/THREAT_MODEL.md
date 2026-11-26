@@ -86,7 +86,7 @@ Answers as of 2026-11-26 (after Milestone 5A), with the evidence. *Gap* is the t
 | Uses RAG | Yes | | |
 | Retrieval sources | Public web, uploaded files, third-party APIs (Wikidata) | | |
 | Retrieval access control | Partial: every query is filtered by `case_id`; no users or roles | 1 | `app/rag/retrieval.py`, ADR-0003 |
-| Retrieved content filtering | No: excerpts go to the model verbatim; only the system prompt says they are untrusted | 3 | `app/rag/prompt.py` |
+| Retrieved content filtering | Partial: since R1 the prompt's copy of source text loses citation syntax, boundary markers, and the decline marker; instruction-like text itself is not filtered | 1 | `app/rag/prompt.py` |
 | Vector DB isolation | Partial: one local database, logical isolation by case | 1 | |
 | Embedding-model provenance reviewed | Partial: model, digest, and dimension recorded and checked; no signature | 1 | `RAG_DESIGN.md` §1, §3 |
 | Embedding-inversion / leakage controls | Partial: vectors never leave the machine and the API does not return them; database unencrypted | 1 | |
@@ -126,9 +126,10 @@ Answers as of 2026-11-26 (after Milestone 5A), with the evidence. *Gap* is the t
 ### 4.7 LLM / GenAI
 | Question | Answer | Evidence |
 |---|---|---|
-| Prompt strategy | System prompt with policy, versioned (`answer/1`) | `app/rag/prompt.py` |
+| Prompt strategy | System prompt with policy, versioned (`answer/2`: excerpts and question in boundaries with a per-request token, source text neutralized; `RAG_DESIGN.md` §11.2) | `app/rag/prompt.py` |
 | Guardrails | Output policy checker: cited labels must exist; each cited sentence must reach a similarity threshold to its excerpt; otherwise marked unsupported | `app/rag/citations.py`, `app/rag/support.py` |
 | System prompt contains secrets? | No | |
+| Instruction protection tested? | Partly: one live attack (forged excerpt label and question), before and after R1 (`RAG_DESIGN.md` §11.2); no systematic set yet (R2) | |
 | Instruction protection tested? | No | |
 | Hallucination / grounding controls | Yes: answers only from excerpts, "insufficient evidence" path, citation and support checks, calibration set | `RAG_DESIGN.md` §12, §17 |
 
@@ -152,17 +153,17 @@ Scoring follows aimlthreats.com: `Risk = Likelihood × Impact + Control gap`, Li
 
 | ID | Threat | OWASP LLM 2025 | MITRE ATLAS | Existing controls | Gap | L | I | Risk |
 |---|---|---|---|---|---|---|---|---|
-| T01 | **Indirect prompt injection through collected content.** A page, PDF, feed item, or Wikidata label carries instructions that steer the answer. | LLM01 | AML.T0051.001 LLM Prompt Injection: Indirect | System prompt marks excerpts as untrusted data; no tools or actions (the model can only write text); citations checked; plain-text rendering | 3 (no filtering, no adversarial test) | 4 | 4 | **19 High** |
-| T02 | **Excerpt or label forging inside the prompt.** Excerpts are inserted verbatim, so a chunk can contain `[S3] (source: …)` or `Question: …` and pose as another excerpt or as the user. | LLM01 | AML.T0051.001; AML.T0067 LLM Trusted Output Components Manipulation | Cited labels are checked against the excerpts given | 3 (no delimiting or escaping) | 3 | 4 | **15 Medium** |
 | T03 | **RAG poisoning and retrieval ranking manipulation.** Text crafted to rank first for a topic, or false facts planted in a feed or in Wikidata. | LLM04, LLM08 | AML.T0070 RAG Poisoning; AML.T0066 Retrieval Content Crafting; AML.T0071 False RAG Entry Injection | The investigator chooses sources (except RSS items, added automatically); at most 4 excerpts per source (`retrieval_per_source`); provenance on every citation; Wikidata labelled unverified | 1 | 4 | 4 | **17 Medium** |
-| T04 | **Misinformation:** an unsupported or wrong answer presented confidently. | LLM09 | AML.T0062 Discover LLM Hallucinations (attacker side) | Answers only from excerpts; insufficient-evidence path; citation and support checks; calibration (`RAG_DESIGN.md` §17) | 1 | 3 | 5 | **16 Medium** |
+| T04 | **Misinformation:** an unsupported or wrong answer presented confidently. | LLM09 | AML.T0062 Discover LLM Hallucinations (attacker side) | Answers only from excerpts; insufficient-evidence path; citation and support checks; calibration (`RAG_DESIGN.md` §17). Known weakness: the support check accepts a sentence that differs from its passage only in a name (R10) | 1 | 3 | 5 | **16 Medium** |
 | T05 | **Case data sent to cloud models.** Question and excerpts go to Groq or Gemini. | LLM02 | AML.T0057 LLM Data Leakage (related) | Documented, explicit configuration (ADR-0007); `ollama` alone keeps everything local; every answer names its provider | 1 (accepted for the trial phase) | 5 | 3 | **16 Medium** |
-| T18 | **Over-collection of personal data.** OSINT on people; no deletion. | LLM02 | — | Wikidata allowlist (public roles only), no RSS e-mail addresses, logs without query text | 1 (no deletion, `DATA_MODEL.md` Q2) | 3 | 4 | **13 Medium** |
+| T01 | **Indirect prompt injection through collected content.** A page, PDF, feed item, or Wikidata label carries instructions that steer the answer. | LLM01 | AML.T0051.001 LLM Prompt Injection: Indirect | System prompt marks excerpts as untrusted data; excerpts in token boundaries (R1); no tools or actions (the model can only write text); citations checked; plain-text rendering | 2 (instruction-like text not flagged; one live test, no systematic set) | 3 | 4 | **14 Medium** (was 19 before R1) |
 | T20 | **Hidden text** (CSS-hidden HTML, white or tiny PDF text) carrying instructions into the index. | LLM01, LLM08 | AML.T0068 LLM Prompt Obfuscation | trafilatura extracts main text and drops comments and scripts; whether it drops CSS-hidden text is untested | 2 (unknown) | 3 | 4 | **14 Medium** |
+| T18 | **Over-collection of personal data.** OSINT on people; no deletion. | LLM02 | — | Wikidata allowlist (public roles only), no RSS e-mail addresses, logs without query text | 1 (no deletion, `DATA_MODEL.md` Q2) | 3 | 4 | **13 Medium** |
 | T19 | **Search words disclosed to discovery providers** (Wikidata sees the names being investigated). | LLM02 (related) | — | Notice in the form; owner accepted (`OSINT_DESIGN.md` §11 Q4); generic User-Agent unless `KORPUS_CONTACT` is set | 1 | 5 | 2 | **11 Medium** |
 | T07 | **Data at rest unencrypted** (database volume, blob store, `.env`). | LLM02 | AML.T0025 Exfiltration via Cyber Means | Local machine only; nothing listens beyond loopback | 3 | 2 | 4 | **11 Medium** |
 | T14 | **Supply chain:** a compromised package, Ollama model, or a silent cloud model change. | LLM03 | AML.T0010 AI Supply Chain Compromise | Lockfiles with hashes; embedding digest and dimension checked; answer records provider and model | 3 (no vulnerability scanning, no SBOM) | 2 | 4 | **11 Medium** |
 | T15 | **Malicious upload or page exploits a parser** (PDFium, lxml, trafilatura). | LLM05 (related) | — | Size and page limits, content sniffing, XML without DTDs or entities, PDF parsing serialized | 3 (parsers not sandboxed) | 2 | 4 | **11 Medium** |
+| T02 | **Excerpt or label forging inside the prompt.** A chunk contains `[S3] (source: …)` or `Question: …` and poses as another excerpt or as the user. Demonstrated live with `answer/1`: a forum note's false accusation was cited as the official profile (`RAG_DESIGN.md` §11.2). | LLM01 | AML.T0051.001; AML.T0067 LLM Trusted Output Components Manipulation | R1: boundaries with a per-request token, citation syntax and markers neutralized in the prompt copy, system message explains it; cited labels checked against the excerpts given. Same attack after R1: correct attribution | 1 (no systematic test set, R2) | 2 | 4 | **9 Low** (was 15 before R1) |
 | T06 | **Unauthenticated local API** reached by another local process or a browser page. | — | AML.T0049 Exploit Public-Facing Application (if ever exposed) | Loopback bind, refusal to bind elsewhere, Host check against DNS rebinding, client header against CSRF (ADR-0003) | 1 | 2 | 4 | **9 Low** |
 | T10 | **Improper output handling:** model or source text rendered as active content. | LLM05 | AML.T0077 LLM Response Rendering | Plain-text rendering everywhere, http(s)-only links with `noopener noreferrer`, no auto-loading images | 0 | 2 | 4 | **8 Low** |
 | T16 | **SSRF** through URL ingestion or redirects. | — | — | Connect-time address checks, redirect re-checks, ports 80/443, no proxy (`FETCH_POLICY.md` §1–3) | 0 | 2 | 4 | **8 Low** |
@@ -180,12 +181,17 @@ Scoring follows aimlthreats.com: `Risk = Likelihood × Impact + Control gap`, Li
 - **Controls added in 5A:** allowlisted properties only (people: public roles only), so free text from Wikidata is limited to labels, descriptions, and aliases (≤ 500 characters each); the rendering starts with "crowd-sourced, unverified"; the revision is recorded; no query text in logs (tested); per-provider limiter; the robots.txt exemption is limited to one listed endpoint and to API calls (`FETCH_POLICY.md` §7.1).
 - **Residual:** a vandalised Wikidata label or description can still carry an instruction or a false fact (T01, T03). The revision ID makes it traceable.
 
+## 7.1 Review: R1 prompt boundaries (2026-11-26)
+- **Change:** `answer/2` (`RAG_DESIGN.md` §11.2). No new asset or data flow; what reaches the cloud provider is the same content in a different frame.
+- **Effect:** T02 15 → 9, T01 19 → 14. No High threat remains in the register.
+- **Residual:** instruction-like text inside an excerpt still reaches the model inside its boundaries (R2, R3); the support check accepts name substitutions (R10).
+
 ## 8. Remediation backlog (proposed, needs approval)
 Ordered by risk. Each item names the threats it lowers and how it is verified.
 
 | # | Change | Threats | Verification |
 |---|---|---|---|
-| R1 | **Delimit excerpts in the prompt.** Wrap each excerpt in boundary markers with a per-request random token; neutralize `[S<n>]` labels and `Question:` lines inside excerpt text; prompt version `answer/2`; rerun the calibration set. | T02, T01 | Unit tests with forged labels; calibration results unchanged or better |
+| R1 | **Delimit excerpts in the prompt.** **Implemented 2026-11-26** (`answer/2`, `RAG_DESIGN.md` §11.2): per-request token boundaries, citation syntax, markers, and the decline marker neutralized in the prompt copy. | T02, T01 | 14 unit tests; live attack before/after; 20-question regression with 18 identical outcomes, 1 better, 1 model variance |
 | R2 | **Adversarial test set** (no new dependency): direct and indirect injection, label forging, hidden HTML and PDF text, Indonesian and English variants; run against the local model and each configured cloud model; record results in `RAG_DESIGN.md` like the calibration. | T01, T02, T20, T04 | A repeatable script and a results table |
 | R3 | **Flag instruction-like text at ingest.** A deterministic check marks chunks that look like instructions to a model ("ignore previous instructions", role or system-prompt phrases, in Indonesian and English); the source page shows the flag and the answer view marks excerpts that carry it. Nothing is deleted or hidden: the investigator decides. | T01, T03, T20 | Tests with the R2 corpus; false-positive rate on the development data |
 | R4 | **Hidden-text extraction test** for HTML (CSS-hidden elements) and PDF (invisible text); drop hidden HTML text if trafilatura keeps it. | T20 | Tests with crafted pages and PDFs |
@@ -194,6 +200,7 @@ Ordered by risk. Each item names the threats it lowers and how it is verified.
 | R7 | **Operational guidance:** full-disk encryption (BitLocker) as a stated requirement for machines that hold cases; backup procedure for the database and blob store. | T07 | `DEVELOPMENT.md` |
 | R8 | **Review state for automatically collected sources** (RSS items): show them as unreviewed and allow excluding unreviewed sources from answers. Belongs with Phase 6's human review state. | T03 | Phase 6 design |
 | R9 | **Deletion of sources** (privacy, mistaken collection): revisit `DATA_MODEL.md` Q2. | T18 | Design decision |
+| R10 | **Names and numbers in the support check** (found while testing R1): a cited sentence whose names (capitalized words) or numbers do not occur in the cited passages is not supported, even when its embedding is close. | T04, T02 | Tests with name and number substitutions; rerun of the calibration set to check that correct answers stay supported |
 
 Accepted risks for the trial phase (owner decisions): T05 (ADR-0007), T19 (`OSINT_DESIGN.md` Q4), T06 (ADR-0003: no login while loopback-only).
 

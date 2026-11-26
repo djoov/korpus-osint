@@ -4,6 +4,10 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Security — prompt boundaries (threat model R1)
+- Answering prompt `answer/2`: each excerpt and the question are enclosed in boundary lines with a random token made for each request, and the prompt's copy of source text loses citation syntax (`[S1]` becomes `(S1)`), boundary markers, and the decline marker. Stored passages are unchanged. Before the change, a test document with a forged `[S1] (source: …)` block made the answering model attribute a false accusation to the official source; after it, the claim is attributed to the forum note it came from (`RAG_DESIGN.md` §11.2). A 20-question regression gave the same outcomes apart from model variance.
+- Threat model: T02 15 → 9, T01 19 → 14; new backlog item R10 (names and numbers in the support check).
+
 ### Added — threat modelling
 - `docs/THREAT_MODEL.md`: AI/ML threat model benchmarked against aimlthreats.com (its eight-section questionnaire answered for Korpus with evidence, its risk formula), with identifiers checked against OWASP Top 10 for LLM Applications 2025 and MITRE ATLAS v5.6.0. 20 threats scored; highest: indirect prompt injection through collected content (T01), RAG poisoning (T03), misinformation (T04), cloud data disclosure (T05, accepted), excerpt label forging (T02). Remediation backlog R1–R9 awaits approval.
 - Process: threat review in every design document and milestone (`CLAUDE.md` workflow and definition of done, `IMPLEMENTATION_PLAN.md`).

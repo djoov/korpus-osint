@@ -2,6 +2,7 @@
 test database with fake models."""
 
 import math
+import re
 import threading
 import time
 import uuid
@@ -199,7 +200,7 @@ def test_a_question_is_answered_with_checked_citations(
     assert inquiry.answer == "Audit anggaran banjir menemukan selisih [S1]. Sumber lain."
     assert inquiry.dropped_citations == 1
     assert (inquiry.llm_model, inquiry.llm_model_digest) == ("gemma3:4b", "g" * 64)
-    assert (inquiry.embedding_model, inquiry.prompt_version) == ("bge-m3", "answer/1")
+    assert (inquiry.embedding_model, inquiry.prompt_version) == ("bge-m3", "answer/2")
     assert inquiry.retrieval_params == {
         "top_k": 8,
         "per_source": 4,
@@ -214,7 +215,10 @@ def test_a_question_is_answered_with_checked_citations(
     assert first.document_id == flood.id
     assert first.text == FLOOD[first.char_start : first.char_end]
     assert first.score > 0.8
-    assert "[S1] (source: Sumber Audit angg)" in generation.prompts[0]
+    # answer/2: the excerpt in its boundaries, with a 12-hex-character request token.
+    assert re.search(
+        r"<<<EXCERPT S1 [0-9a-f]{12}>>>\n\(source: Sumber Audit angg\)", generation.prompts[0]
+    )
     assert generation.gate_busy == [True] and not gate.busy  # indexing waited
 
 
