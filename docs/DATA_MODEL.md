@@ -69,7 +69,7 @@ This distinction was undefined in the earlier docs:
 
 A source has one document per successful capture. Re-fetching a URL later adds a new document, which gives FR-09 its collection history and shows whether the content changed (different `content_sha256`). An upload is a source with exactly one document.
 
-A discovery result (GDELT or RSS search hit) is **not** a source. It becomes one only when the user adds it to a case ("a search result is not automatically verified evidence"). Whether discovery results are persisted is decided in Phase 5.
+A discovery result (GDELT or RSS search hit) is **not** a source. It becomes one only when the user adds it to a case ("a search result is not automatically verified evidence"). Whether discovery results are persisted is decided in Phase 5: they are (`OSINT_DESIGN.md` §9).
 
 ## 5. Tables
 
@@ -251,5 +251,5 @@ Accepted by the project owner on 2026-11-11 as drafted.
 | Q1 | Keep `scope` as a separate case field? | Yes (PRD core flow step 2) |
 | Q2 | Hard deletion of cases and sources (privacy, mistaken uploads)? | Not in Phase 1; revisit in Phase 2 with file storage |
 | Q3 | Same URL in two cases: independent sources? | Yes, cases stay isolated; identical bytes are shared only in file storage |
-| Q4 | Persist OSINT discovery results before the user adds them? | Decide in Phase 5 |
+| Q4 | Persist OSINT discovery results before the user adds them? | Yes, accepted 2026-11-26 (`OSINT_DESIGN.md` §9) |
 | Q5 | Store `extracted_text` in the `document` row or a side table? | In the row, for simplicity; revisit if very large documents cause problems |

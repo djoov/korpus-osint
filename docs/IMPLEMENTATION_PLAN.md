@@ -124,7 +124,17 @@ Exit criteria:
 - No fabricated source references.
 
 ## Phase 5 — OSINT discovery
-Status: Planned
+Status: In progress
+
+Design (Accepted 2026-11-26; proposed 2026-11-24): `OSINT_DESIGN.md` (spike results for GDELT, Wikidata, and RDAP; adapter contract and rate limits; OpenOSINT evaluation; milestones 5A–5C). The spike found that GDELT refuses most requests from this machine (§1.4), which is why the milestones run Wikidata, then RDAP, then GDELT (§11 Q7).
+
+Scope decisions (§11): discovery searches and results are persisted as the collection log; OpenOSINT's fitting modules (RDAP/WHOIS) are implemented directly, the personal-data and scraping tools are not used, key-based tools are deferred; optional `KORPUS_CONTACT` in the User-Agent; queries leave the machine with a notice; Wikidata keeps only allowlisted properties (public roles for people); a Discover step between Sources and Feeds.
+
+| Milestone | Scope | Status |
+|---|---|---|
+| 5A | Discovery tables, adapter contract, provider limiter, `api` fetch purpose, Discover step; Wikidata lookup and `wikidata_entity` sources; "Found via" on the source page | In progress |
+| 5B | RDAP lookup and `rdap_record` sources; Providers panel on the system page | Planned |
+| 5C | GDELT steady-limit check, GDELT news search as a best-effort background job | Planned |
 
 Deliverables:
 - GDELT adapter after API behavior is validated.

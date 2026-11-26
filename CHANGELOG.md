@@ -5,6 +5,7 @@ All notable project changes should be documented here.
 ## [Unreleased]
 
 ### Docs
+- Phase 5 design accepted (2026-11-26): `docs/OSINT_DESIGN.md`, with live spike results for the GDELT DOC API, Wikidata, and RDAP, the discovery adapter contract and per-provider rate limits, the OpenOSINT module evaluation, and the owner's decisions (milestones reordered to Wikidata, RDAP, then GDELT, because GDELT refused most requests in the spike).
 - README and `IMPLEMENTATION_PLAN.md` brought up to date: cloud answering, the answer progress view, the processing timeline, and the console layout (milestone 4D); Phase 7's pipeline status UI marked as started.
 
 ### Changed — console layout

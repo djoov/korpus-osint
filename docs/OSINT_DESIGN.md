@@ -1,0 +1,191 @@
+# OSINT Discovery Design — Korpus
+
+- Status: **Accepted** (2026-11-26; proposed 2026-11-24), for Phase 5. The project owner accepted every proposal in §11 (Q1–Q7) as drafted.
+- Scope: how Korpus searches outside providers (GDELT, Wikidata, RDAP), how results become sources, how providers are rate-limited and logged, and which OpenOSINT modules fit Korpus. It answers `DATA_MODEL.md` §7 Q4 and extends `FETCH_POLICY.md` to API calls.
+
+Discovery and RAG stay separate pipelines (`CLAUDE.md`). Discovery only *finds* candidate material. Once the user adds a result, it goes through the existing source → fetch → parse → index path, unchanged.
+
+## 1. Spike results (2026-11-24, this machine)
+Measured against the live services, not assumed. The scripts were throwaway and are not in the repository.
+
+### 1.1 GDELT DOC 2.0 API (`api.gdeltproject.org/api/v2/doc/doc`, `mode=artlist`, `format=json`)
+
+| Item | Result |
+|---|---|
+| Latency | **12–25 s per request**, including requests that end in an error. Two connections timed out at connect (no response). |
+| Rate limit | Stated in the 429 body: "Please limit requests to one every 5 seconds". **429 arrived even with 18–21 s between requests**, and with no `Retry-After` header. The real limit is stricter or slower to reset than stated (details: §1.4). |
+| Success | `200 application/json`, `{"articles": [...]}`. Up to 250 records (250 records = 118 KB). |
+| No results | `200 application/json` with body `{}` (2 bytes), not an empty list. |
+| Bad query | **`200 text/html`** with a one-line message, e.g. `Your query was too short or too long.` or `Invalid/Unsupported Language.` The status code alone does not reveal the error. |
+| Fields | `url`, `url_mobile`, `title`, `seendate` (`20261124T063000Z`, UTC), `socialimage`, `domain`, `language`, `sourcecountry`. No snippet, no author, no publication date. |
+| Languages | Matching is translingual: the English query `flood relief` returned Italian and Chinese articles. 250 results for `election` spanned 22 languages (117 Chinese, 53 English, 6 Indonesian). Titles are in the original language. |
+| URLs | 6 of 250 were `http://`. No duplicates within one response. |
+| robots.txt | `404` on `api.gdeltproject.org`, so fetching is allowed (`FETCH_POLICY.md` §7). |
+
+### 1.2 Wikidata API (`www.wikidata.org/w/api.php`)
+
+| Item | Result |
+|---|---|
+| `wbsearchentities` | About 0.5 s. Five results per query, each with ID, label, description, and the matched text. |
+| Ambiguity | `Joko Widodo` returned **five different people** with that exact label (the president, two politicians, a university lecturer, a candidate). The wrong one is easy to pick automatically, so a human must choose. |
+| Not found | `200` with `"search": []`. Unknown ID: `200` with `{"error": {"code": "no-such-entity"}}`. Errors also come with status 200. |
+| `maxlag` | Bots are told to send `maxlag=5`. With it, **every read was refused** (`maxlag` error, query service 8.6 s behind). It is meant for edits, so Korpus does not send it. |
+| Rate limit | Six requests within about 5 s, with a generic User-Agent without contact details, gave `429 text/plain` with `Retry-After: 2`. One request per 3 s was not limited. |
+| Entity size | `wbgetentities` for Microsoft and one dish, with all statements: **560 KB** (Microsoft has 258 properties). Statements cannot be filtered by property in the request, so filtering happens after download. |
+| Privacy | Wikidata also describes people who are not public figures (the lecturer above). Items about people can carry birth date, birthplace, spouse, children, religion, and social media accounts. |
+
+### 1.3 RDAP (`rdap.org` bootstrap → registry server)
+
+| Item | Result |
+|---|---|
+| Flow | `rdap.org` answers with one redirect to the responsible registry (Verisign for `.com`, PIR for `.org`, PANDI for `.co.id`, ARIN for `8.8.8.8`). |
+| Latency | 1.0–1.6 s including the redirect. |
+| Response | `200 application/rdap+json`, 2.5–8 KB. Events (registration, expiration, last changed), name servers, status, handle, and contact entities. |
+| Not found | `404 application/rdap+json` with an empty body. |
+| Contacts | Registrar entities carry an organization name. For `kompas.co.id` the registrar entity also had an e-mail address and a postal address. Registries may also return registrant contacts for individuals. |
+
+### 1.4 GDELT rate limiting in practice
+Three runs, 27 requests in about 40 minutes:
+
+| Run | Spacing (start to start) | 200 | 429 | Connect timeout |
+|---|---|---|---|---|
+| 1 | about 20 s, then a burst of 4 | 7 | 5 | 2 |
+| 2 | 30 s | 2 | 5 | 0 |
+| 3 | 75 s (about 60 s idle between a response and the next request) | 1 | 5 | 0 |
+
+- In runs 2 and 3, only the **first request after an idle period** succeeded. Waiting 60 s did not help. The limit is far stricter than "one every 5 seconds", or GDELT got stricter after the early bursts, or it refuses requests when it is busy. These runs cannot tell those apart.
+- A 429 also takes 12–16 s to arrive, so a refused request costs as much time as a successful one.
+- Other findings: `startdatetime` in 2015 → `Invalid query start date.` (the DOC API covers only recent months); `banjir sourcelang:ind` over 3 days → `{}`. Matching is done on GDELT's English translations of each article, so **queries should be written in English**, even for Indonesian sources. The one successful `flood indonesia` search (3 days) returned 4 articles, 3 of them unrelated (a Zika case, a lawsuit about a "flood" of images, a supermoon). That is one sample, not a measurement, but relevance cannot be assumed.
+
+**Assessment:** the API works and its format is stable, but from this machine it currently allows about **one search every several minutes**, and it may refuse more. GDELT is usable only as a best-effort, slow provider, not as an interactive search.
+
+## 2. Consequences of the spike
+- **GDELT runs as a background job**, never inside an API request: 12–25 s per call plus waiting for the rate limit is longer than a request should block. The answer page already shows progress for slow work, and the discovery view does the same.
+- **One GDELT request at a time, with a gap of at least 5 minutes after a 429**, shared by everything in the process. Without `Retry-After`, a 429 is retried after 5, 15, and 30 minutes, then the search fails as `provider_rate_limited`. The UI says plainly "GDELT is refusing requests; Korpus tries again at 14:35", so a slow search does not look broken. Successful requests keep a 10 s gap.
+- **The search form asks for English keywords** and says why (matching runs on GDELT's English translations). The language and country filters select Indonesian sources.
+- **GDELT errors are detected by content, not status:** a `200` that is not JSON is a rejected query and its one-line message is shown to the user; `{}` is zero results.
+- **GDELT's `seendate` is not a publication date.** It is stored with the result as "seen by GDELT" and never fills `source.published_at`; the article fetch fills that from the page metadata, as it does now.
+- **Wikidata lookups are quick enough to run in the request**, serialized at one request per second per process, with `Retry-After` honored.
+- **Wikidata never links an entity automatically.** The user picks from the candidates, which show the description so namesakes can be told apart.
+- **Wikidata and RDAP keep only allowlisted fields** (§6, §7). Everything else in the response, including personal data, is discarded before storage.
+
+## 3. Concepts
+- **Provider:** an outside service Korpus can query (`gdelt`, `wikidata`, `rdap`). Each has one adapter, one rate limiter, and a status shown on the system page.
+- **Discovery search:** one query sent to one provider for one case, with its parameters, time, status, and result count. It is the collection log for discovery.
+- **Discovery result:** one candidate returned by a search. It is **not a source** and is not evidence (`DATA_MODEL.md` §4).
+- **Adding a result** creates a source in the case, linked to the result it came from. From then on, the normal pipeline applies.
+
+## 4. Adapter contract
+Each provider implements a small interface in `backend/app/discovery/providers/`. Provider-specific code does not leak into case, source, or RAG services.
+
+```python
+class DiscoveryAdapter(Protocol):
+    name: str          # "gdelt"
+    version: str       # "0.1"; stored as source.adapter = "gdelt/0.1"
+    def search(self, query: DiscoveryQuery) -> list[DiscoveredItem]: ...
+```
+
+- `DiscoveryQuery` is a Pydantic model validated at the API boundary: query text (2–300 characters) and provider-specific filters (GDELT: time span, language, country; Wikidata: language).
+- `DiscoveredItem` carries what the result list shows (title, URL or external ID, provider metadata) and nothing that was not in the response.
+- Failures raise `ProviderError(code, detail, transient, retry_after)`. Codes: `provider_timeout`, `provider_unavailable` (connect error, 5xx), `provider_rate_limited`, `provider_query_rejected` (shown to the user), `provider_response_invalid` (malformed or oversized), plus the fetch policy codes.
+- Every HTTP call goes through `SafeFetcher` with a new purpose `api` (accepted types `application/json`, `application/rdap+json`, and `text/html`/`text/plain` read only as provider error text; at most 2 MB, or 5 MB for Wikidata entities). SSRF checks, redirects, robots.txt, no cookies, and the User-Agent stay as in `FETCH_POLICY.md`. GDELT gets a total timeout of 60 s instead of 30 s.
+
+### Rate limiting
+A `ProviderLimiter` per provider, held in the process (ADR-0006: API and worker share one process): at most one request in flight, a minimum gap, and a cool-down after 429 that respects `Retry-After` when given. Defaults are settings: GDELT 10 s gap, Wikidata 1 s, RDAP 1 s. The fetcher's existing per-host politeness still applies underneath.
+
+### Failure isolation
+A provider failure marks only that search as failed, with its code and message. Sources, feeds, questions, and other providers keep working. The system page shows each provider's last success, last error, and whether it is cooling down.
+
+## 5. GDELT news search (adapter `gdelt/0.1`)
+- Parameters: query text, time span (1 day to 3 months, default 7 days), optional source language and source country, number of results (default 50, at most 250), sort by date or relevance.
+- A search is a `discover` job. The UI shows it as queued, waiting for the provider, running, done, or failed, with the elapsed time.
+- Results show title, domain, language, country, and when GDELT saw the article. Results already in the case (same canonical URL) are marked "already a source".
+- **Add to case** creates a `news_article` source with `retrieval_method = gdelt_api`, `adapter = gdelt/0.1`, `submitted_url` = the result URL, and `discovery_result_id` set. The article is then fetched with the normal fetch policy (robots.txt, size limits) like a manual URL. `socialimage` is not fetched.
+- Attribution: the result list says "News discovery by the GDELT Project" with a link.
+
+## 6. Wikidata entity lookup (adapter `wikidata/0.1`)
+- Search: `wbsearchentities` in the chosen language (Indonesian or English), up to 10 candidates with label, description, and ID. Runs in the request.
+- **Add to case** (one chosen candidate) fetches that entity with `wbgetentities`, keeps only the allowlisted properties below, fetches the labels of the items they point to (one batched request), and stores a `wikidata_entity` source whose document is a plain-text rendering, for example: `Bank Indonesia (Q1906161) — central bank of the Republic of Indonesia. Instance of: central bank. Country: Indonesia. Inception: 1953-07-01. Official website: https://www.bi.go.id/.` The document is then indexed and citable like any other.
+- The source records `canonical_url = https://www.wikidata.org/wiki/Q…`, the entity's revision ID, and the retrieval time, so the exact version can be traced.
+- Wikidata is crowd-edited. The rendered text starts with "Wikidata statements (crowd-sourced, unverified)", so neither the user nor the model reads it as verified fact.
+
+Proposed property allowlist (§11 Q5):
+
+| Group | Properties |
+|---|---|
+| Any item | instance of (P31), country (P17), headquarters location (P159), located in (P131), inception (P571), dissolved (P576), official website (P856), founded by (P112), owned by (P127), parent organization (P749), subsidiary (P355), industry (P452), legal form (P1454), stock exchange (P414) |
+| People, public roles only | position held (P39), member of political party (P102), employer (P108), member of (P463), occupation (P106) |
+| Never stored | birth date and place, death date and place, sex or gender, family (spouse, children, parents, siblings, relatives), residence, religion, ethnic group, sexual orientation, burial place, images, and all account or contact identifiers (social media, e-mail, phone) |
+
+## 7. RDAP domain and network lookup (adapter `rdap/0.1`)
+- Input: a domain name or a public IP address (validated like a URL host, `FETCH_POLICY.md` §1–2; private addresses are refused).
+- Kept: registrar name, registration, expiration, and last-changed dates, status, name servers, handle; for an IP: network name, range, and the organization holding it, with its country.
+- **Discarded:** every contact detail (e-mail, phone, postal address) and any entity of kind `individual`.
+- **Add to case** stores an `rdap_record` source (`retrieval_method = rdap`) whose document is a short plain-text rendering, plus the registry server's URL as provenance.
+- This is the passive "who registered this domain, and when" check that OpenOSINT offers as `search_rdap` and `search_whois`. RDAP is the structured successor of WHOIS.
+
+## 8. OpenOSINT evaluation
+Evaluated 2026-11-24 against the repository README, the PyPI page (version 2.38.2, 2026-11-15), and the LICENSE file (MIT). The README lists 21 tools.
+
+| Tool | Service | Key | Verdict | Reason |
+|---|---|---|---|---|
+| `search_rdap`, `search_whois` | RDAP / WHOIS | No | **Fit:** implemented directly (§7) | Passive, about domains and organizations. Contact data is discarded. |
+| `search_dns` | DNS | No | Later, optional | Passive, but needs a DNS library (new dependency) and Korpus has no use for it until Phase 6 links domains to entities. |
+| `search_ip` | not stated | Optional | Later, optional | RDAP already gives the network holder. |
+| `search_gdelt_geo` | GDELT | No | Covered | Duplicates the GDELT adapter (§5). |
+| `search_virustotal`, `search_abuseipdb`, `search_shodan`, `search_censys` | Commercial APIs | Yes | Deferred | Security-reputation data, off the main Korpus use case. Each needs the owner's own key and a terms check: VirusTotal's public API excludes commercial use, Shodan and Censys licenses limit reuse. Can be added later as opt-in adapters. |
+| `search_ip2location` | IP2Location.io | Yes | Deferred | Sponsored geolocation; same reasons. |
+| `search_github` | GitHub | Optional | Deferred | Organization and repository search could be useful; user search is personal data. Needs scoping. |
+| `search_breach` | HaveIBeenPwned | Yes | **Not used** | Breach data about individuals' e-mail addresses. |
+| `search_email` | holehe | No | **Not used** | Probes sign-up pages to see whether an e-mail has accounts: private account data, and it touches third-party services. |
+| `search_username` | sherlock | No | **Not used** | Enumerates a person's accounts across platforms. |
+| `search_phone` | phoneinfoga | No | **Not used** | Personal phone numbers. |
+| `search_paste` | paste sites | No | **Not used** | Paste sites are mostly leaked data, including credentials and personal data. |
+| `generate_dorks`, `search_dorks_live`, `search_footprint` | Bright Data SERP | Yes | **Not used** | Automated scraping of search engines against their terms. |
+| `scrape_url` | Bright Data Web Unlocker | Yes | **Not used** | Built to get past anti-bot measures; Korpus does not bypass technical restrictions. |
+| `search_domain` | sublist3r | No | **Not used** | Scrapes search engines for subdomains (same terms issue); it runs a local binary. |
+
+**How to integrate:** call the services directly through Korpus adapters instead of installing the `openosint` package. The README documents a CLI, a web UI, and an MCP server, but no Python API, so Korpus would depend on internal functions of a package that released 38 versions in five months. It would also add a dependency that installs the excluded tools. Implementing RDAP ourselves is about 150 lines on top of the existing fetcher, needs no new dependency, and passes the fetch policy. OpenOSINT's AI agent, its web UI, and its hosted cloud are not used (they would send case queries to another service).
+
+## 9. Data model
+New tables (refines `DATA_MODEL.md`; migration `0010`):
+
+| Table | Columns |
+|---|---|
+| `discovery_search` | `id`, `case_id`, `provider`, `adapter`, `query` (text), `params` (jsonb, validated), `status` (`queued` \| `running` \| `succeeded` \| `failed`), `error_code`, `error_detail`, `result_count`, `job_id` null, `created_at`, `started_at`, `finished_at` |
+| `discovery_result` | `id`, `search_id`, `case_id`, `rank`, `external_id` (URL, Q-ID, domain, or IP), `title`, `metadata` (jsonb: e.g. `domain`, `language`, `sourcecountry`, `seendate`), `source_id` null (set when added), `added_at` null |
+
+Changes to `source`:
+- `source_type` adds `wikidata_entity` and `rdap_record`; `retrieval_method` adds `wikidata_api` and `rdap`.
+- New nullable `discovery_result_id`, so a source can say how it was found ("GDELT search 'banjir', 24 Nov 2026, result 3").
+- For Wikidata and RDAP sources the document's bytes are the provider's JSON response *after* filtering (so the stored copy contains no discarded fields), and `extracted_text` is the rendering. The usual content hash, blob store, and index path apply.
+
+**Answer to Q4 (persist discovery results?):** yes, persisted, as proposed above. The search log is the provenance of every added source, results are expensive to fetch again (GDELT), and the user can return to a list. Results are kept with their search; deleting searches is not in scope (same as sources, `DATA_MODEL.md` §7 Q2).
+
+## 10. Interface, logging, testing, milestones
+**Interface.** A new case workflow step **Discover** between Sources and Feeds, with three tabs: News (GDELT), Entities (Wikidata), Domains and networks (RDAP). Each shows a notice: "This query is sent to *provider*." Each tab has the search form, the past searches, and the results with **Add to case**. The source page shows "Found via …" for discovered sources. The system page gets a Providers panel. The existing per-case RSS feeds (2D) already cover the "RSS feed registry" deliverable; the Providers panel lists RSS as a provider with its feed count.
+
+**Logging.** Structured logs record provider, case ID, search ID, status, duration, result count, and error code. They **never** record the query text, because queries contain the names being investigated (`FETCH_POLICY.md` §10). The query is stored in the database, which is local.
+
+**Testing.** All tests run offline with recorded responses taken from the spike (GDELT JSON, `{}`, text error, 429; Wikidata search, entity, `no-such-entity`, 429; RDAP domain, IP, 404, redirect). Tests cover: parsing and field allowlists (no discarded field reaches storage), the limiter (gap, cool-down, `Retry-After`), error mapping, failure isolation (a failing provider leaves the rest of the case usable), add-to-case de-duplication by canonical URL, the archived-case guard, and that logs contain no query text. A live check script runs one query per provider by hand, as in Phase 4.
+
+**Milestones,** each reviewed before the next starts:
+
+| Milestone | Scope |
+|---|---|
+| 5A | Discovery tables and migration, adapter contract, limiter, `api` fetch purpose, API, Discover step; Wikidata adapter, property allowlist, `wikidata_entity` sources with rendered documents, Entities tab; "Found via" on the source page; live check |
+| 5B | RDAP adapter, `rdap_record` sources, Domains tab, Providers panel on the system page |
+| 5C | GDELT steady-limit check (§11 Q7), GDELT adapter and `discover` job with long back-off, News tab, documentation |
+
+This order follows the proposal in §11 Q7. If the owner keeps GDELT first, 5A takes GDELT and Wikidata moves to 5B.
+
+## 11. Decisions needed
+| # | Question | Proposal |
+|---|---|---|
+| Q1 | Persist discovery searches and results (`DATA_MODEL.md` Q4)? | Yes (§9) |
+| Q2 | OpenOSINT: implement the fitting modules (RDAP) directly instead of depending on the package, and not use the excluded tools? | Yes (§8). Key-based modules deferred to a later, opt-in step |
+| Q3 | Wikimedia asks automated clients to put contact details in the User-Agent. Korpus sends a generic one today. | Add an optional setting `KORPUS_CONTACT` (URL or e-mail) appended to the User-Agent when set; empty by default. The owner decides whether to fill it |
+| Q4 | Queries leave the machine (GDELT, Wikidata, RDAP see them). | Accept for the trial phase, with the "sent to *provider*" notice; consistent with ADR-0007's trial stance |
+| Q5 | Wikidata property allowlist for people (§6) | As proposed: public roles only, no personal details |
+| Q6 | New `Discover` step in the case workflow | Between Sources and Feeds |
+| Q7 | GDELT refuses most requests from this machine (§1.4). Build it now as a slow, best-effort provider, or start with Wikidata and RDAP? | Reorder: **5A = framework + Wikidata**, **5B = RDAP + Providers panel**, **5C = GDELT**. Before 5C, a check sends one request every 10 minutes for two hours to measure GDELT's steady limit. If it still refuses most requests, GDELT ships as best effort with the UI wording in §2, and the per-case RSS feeds stay the dependable way to follow news |
