@@ -35,7 +35,9 @@ from app.sources.models import RetrievalMethod, SourceType
 logger = logging.getLogger("korpus.discovery")
 
 API = "https://api.gdeltproject.org/api/v2/doc/doc"
-TIMEOUTS = Timeouts(connect_s=10.0, read_s=60.0, total_s=75.0)
+# GDELT's TLS handshake took about 10 s on 2026-11-27 (TCP 0.3 s, first byte 0.7 s);
+# httpx counts the handshake as connecting.
+TIMEOUTS = Timeouts(connect_s=30.0, read_s=60.0, total_s=90.0)
 # Wait for a turn inside a job at most this long; longer waits put the job back.
 JOB_MAX_WAIT_S = 60.0
 # GDELT gives no Retry-After. After a 429 Korpus pauses this long before any request.

@@ -203,6 +203,7 @@ Scoring follows aimlthreats.com: `Risk = Likelihood × Impact + Control gap`, Li
 - **Untrusted text:** titles and domains from GDELT are shown as plain text; GDELT's error page is read as text, never as HTML (T10). Added articles are untrusted content like any page (T01, T03): GDELT widens what the investigator may add, so RAG poisoning through a planted news page remains Medium (R3, R8 apply).
 - **Provider abuse:** one search at a time, a 5-minute pause after a refusal, at most 4 attempts, waiting not counted as an attempt (T12). Korpus does not retry faster than GDELT allows.
 - **Links:** a result's link opens the article in the investigator's browser, which then talks to that site directly; links use `noopener noreferrer` and are only followed on a click.
+- **Timeout fix after the live check:** GDELT's connect limit is 30 s (total 90 s) because its TLS handshake takes about 10 s, and the robots.txt check of a call now uses that call's limits. A slow or hanging GDELT holds one serial `discover_search` job for at most 90 s per attempt (plus the same for its robots.txt), with at most 4 attempts; page fetches keep the default limits (T12 unchanged).
 - **No High threat added;** scores unchanged.
 
 ## 8. Remediation backlog (proposed, needs approval)

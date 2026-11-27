@@ -4,6 +4,9 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Fixed — GDELT unreachable through Korpus
+- Every GDELT search failed with `provider_unavailable` after about 5 s: GDELT's TLS handshake takes about 10 s, longer than the connect limits used. GDELT's connect limit is now 30 s, and the robots.txt check of a provider call uses that call's limits instead of the 5 s default. Live check afterwards: a search refused twice (429) was answered on its third attempt, and an added article was fetched, indexed, and cited (`OSINT_DESIGN.md` §14).
+
 ### Added — GDELT news search (Phase 5, Milestone 5C)
 - **Discover → News:** search recent news worldwide through the GDELT Project with English keywords, a period of up to 30 days, and optional source language and country. Searches run in the background (`discover_search` job, migration `0011`), one at a time.
 - GDELT often refuses requests: a refused search waits 5, 15, then 30 minutes and the page says when it is tried next; after a refusal Korpus pauses GDELT for 5 minutes, and a search that meets that pause waits without using an attempt (new worker outcome `JobDeferred`).

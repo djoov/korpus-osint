@@ -114,3 +114,41 @@ def test_per_call_timeouts_bound_the_whole_request() -> None:
     with pytest.raises(JobError) as exc:
         fetcher.fetch(URL, purpose="api", timeouts=Timeouts(connect_s=1, read_s=1, total_s=5))
     assert exc.value.code == "timeout"
+
+
+def test_the_robots_check_gets_the_calls_timeouts() -> None:
+    """GDELT's TLS handshake takes about 10 s: its robots.txt must not use the 5 s default
+    (live check 2026-11-27, OSINT_DESIGN.md §14)."""
+    from types import SimpleNamespace
+
+    from app.ingestion.fetcher import Timeouts
+    from app.ingestion.robots import RobotsCache
+
+    slow = Timeouts(connect_s=30, read_s=60, total_s=90)
+    seen: list[object] = []
+
+    class Recorder:
+        def check(self, url: str, timeouts: object = None) -> None:
+            seen.append(timeouts)
+
+    routes = Routes(
+        {URL: httpx2.Response(200, headers={"content-type": "application/json"}, content=b"{}")}
+    )
+    fetcher = make_fetcher(routes)
+    fetcher.robots = Recorder()
+    fetcher.fetch(URL, purpose="api", timeouts=slow)
+    fetcher.fetch(URL, purpose="api")
+    assert seen == [slow, None]
+
+    # And the robots.txt request itself is made with them.
+    asked: list[object] = []
+
+    class Spy:
+        def fetch(
+            self, url: str, purpose: str = "page", timeouts: object = None
+        ) -> SimpleNamespace:
+            asked.append((url, purpose, timeouts))
+            return SimpleNamespace(body=b"User-agent: *\nAllow: /\n")
+
+    RobotsCache(Spy()).check(URL, slow)  # type: ignore[arg-type]
+    assert asked == [("https://api.example.org/robots.txt", "robots", slow)]

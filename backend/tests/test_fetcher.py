@@ -310,7 +310,7 @@ def test_robots_checker_runs_for_pages_but_not_for_robots_itself() -> None:
     checked: list[str] = []
 
     class Recorder:
-        def check(self, url: str) -> None:
+        def check(self, url: str, timeouts: object = None) -> None:
             checked.append(url)
 
     routes = Routes({URL: html(), "https://news.example.org/robots.txt": html("User-agent: *")})

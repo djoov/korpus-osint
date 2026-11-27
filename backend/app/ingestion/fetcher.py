@@ -200,7 +200,7 @@ def _validators(response: httpx2.Response) -> tuple[str | None, str | None]:
 
 
 class RobotsChecker(Protocol):
-    def check(self, url: str) -> None: ...
+    def check(self, url: str, timeouts: "Timeouts | None" = None) -> None: ...
 
 
 def _retry_after(response: httpx2.Response) -> timedelta | None:
@@ -361,7 +361,9 @@ class SafeFetcher:
                     host = host_of(current)
                     exempt = purpose in ("api", "api_text") and is_documented_api(current)
                     if purpose != "robots" and self.robots is not None and not exempt:
-                        self.robots.check(current)
+                        # A slow provider's robots.txt gets the same limits as the call
+                        # itself (GDELT's TLS handshake takes about 10 s, OSINT_DESIGN.md §14).
+                        self.robots.check(current, timeouts)
                     self._polite(host)
                     with client.stream("GET", current, headers=request_headers) as response:
                         if response.is_redirect and response.status_code != 304:

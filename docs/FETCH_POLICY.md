@@ -66,7 +66,7 @@ The declared `Content-Type` is not trusted alone. The body is sniffed: PDF must 
 - No JavaScript execution and no headless browser. Pages that need JavaScript to show content are captured as-is and may extract to `empty`.
 
 ## 7. Respecting sources
-- **robots.txt** is checked for every fetch (cached per host for 1 hour). Disallowed → `blocked_by_robots`, not retried. If robots.txt cannot be fetched (4xx), fetching is allowed; on 5xx or timeout, the fetch is retried later.
+- **robots.txt** is checked for every fetch (cached per host for 1 hour). The robots.txt request uses the same time limits as the fetch it guards, so a slow provider's per-call limits apply to it too (5C: GDELT's TLS handshake takes about 10 s). Disallowed → `blocked_by_robots`, not retried. If robots.txt cannot be fetched (4xx), fetching is allowed; on 5xx or timeout, the fetch is retried later.
 - **Politeness**: at most one request per host per second from the worker.
 - **`429` / `503`** honor `Retry-After` (capped at 1 hour) and count as transient.
 

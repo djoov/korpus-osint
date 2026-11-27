@@ -13,7 +13,7 @@ from collections.abc import Callable
 from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
 
-from app.ingestion.fetcher import ROBOTS_AGENT, SafeFetcher
+from app.ingestion.fetcher import ROBOTS_AGENT, SafeFetcher, Timeouts
 from app.jobs.queue import JobError
 
 logger = logging.getLogger("korpus.robots")
@@ -33,10 +33,12 @@ class RobotsCache:
         parts = urlsplit(url)
         return f"{parts.scheme}://{parts.netloc.lower()}"
 
-    def _load(self, origin: str) -> RobotFileParser | None:
+    def _load(self, origin: str, timeouts: Timeouts | None = None) -> RobotFileParser | None:
         """Parsed rules, or None meaning 'no robots.txt: allow all'."""
         try:
-            result = self._fetcher.fetch(f"{origin}/robots.txt", purpose="robots")
+            result = self._fetcher.fetch(
+                f"{origin}/robots.txt", purpose="robots", timeouts=timeouts
+            )
         except JobError as error:
             if error.code.startswith("http_4"):
                 return None
@@ -56,13 +58,13 @@ class RobotsCache:
         parser.parse(result.body.decode("utf-8", errors="replace").splitlines())
         return parser
 
-    def check(self, url: str) -> None:
+    def check(self, url: str, timeouts: Timeouts | None = None) -> None:
         origin = self._origin(url)
         now = self._clock()
         with self._lock:
             cached = self._cache.get(origin)
         if cached is None or now - cached[0] > CACHE_SECONDS:
-            rules = self._load(origin)
+            rules = self._load(origin, timeouts)
             with self._lock:
                 self._cache[origin] = (now, rules)
         else:
