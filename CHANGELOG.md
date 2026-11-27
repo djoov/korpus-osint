@@ -4,6 +4,9 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Docs — Phase 5 exit review
+- Phase 5 (OSINT discovery) is Implemented: deliverables and exit criteria checked in `OSINT_DESIGN.md` §15; `THREAT_MODEL.md` §7.5 records the phase boundary.
+
 ### Fixed — GDELT unreachable through Korpus
 - Every GDELT search failed with `provider_unavailable` after about 5 s: GDELT's TLS handshake takes about 10 s, longer than the connect limits used. GDELT's connect limit is now 30 s, and the robots.txt check of a provider call uses that call's limits instead of the 5 s default. Live check afterwards: a search refused twice (429) was answered on its third attempt, and an added article was fetched, indexed, and cited (`OSINT_DESIGN.md` §14).
 

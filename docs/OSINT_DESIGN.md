@@ -236,3 +236,23 @@ This order follows the proposal in §11 Q7. If the owner keeps GDELT first, 5A t
 - **Results.** Articles whose URL passes the fetch policy's URL rules, deduplicated by canonical URL (tracking parameters removed), with domain, language, country, and `seen_by_gdelt` (ISO time). `socialimage` is not kept. Added results become `news_article` sources (`retrieval_method = gdelt_api`, publisher = the domain) and are fetched as pages by the normal `fetch_source` job; GDELT is not a collector. `seen_by_gdelt` never fills `published_at`; the page's own metadata does, as for any page.
 - **Interface.** Discover → **News**: English keywords, period, source language, source country; the notice names api.gdeltproject.org, explains the English keywords, warns that searches can wait several minutes, and credits the GDELT Project. Results link to the article (opened by the user's browser, `noopener noreferrer`).
 - **Live check (2026-11-27).** First run: all 4 attempts failed after about 5.4 s with `provider_unavailable`. Measured: DNS 0.01 s, TCP 0.3 s, **TLS handshake 10 s**, first byte 0.7 s; httpx counts the handshake as connecting, so the 5 s default (robots.txt) and the planned 10 s both expired. Fix: GDELT's connect limit is 30 s (total 90 s), and the robots.txt check of a provider call now uses that call's limits instead of the defaults (`FETCH_POLICY.md` §7). Second run, "flood Jakarta", 7 days: attempt 1 → 429, retried 5 minutes later; attempt 2 → 429, retried 15 minutes later; **attempt 3 answered, 15 articles**, 21 minutes after the search was queued. The results were translingual (Italian, Thai, Bulgarian, Portuguese, English) and about a flooded illegal gold mine in Bogor, West Java, rather than Jakarta: GDELT's matching is loose (§1.4). An English article (gulfcoastnewsnow.com) was added, fetched as a page (title and publication date 2026-11-25 from the page, not from GDELT), indexed in 3 chunks, and the question "What does the article report about the flood?" was answered by Groq with a supported citation. The backend log contained neither the keywords nor the article URL's words. The status page then showed GDELT with its last failure from the first run.
+
+## 15. Phase 5 exit review (2026-11-27)
+Checked against the deliverables and exit criteria in `IMPLEMENTATION_PLAN.md` (Phase 5), on branch `phase-5-osint` before the merge; 825 backend and 97 frontend tests pass.
+
+| Deliverable | Result |
+|---|---|
+| GDELT adapter after API behavior is validated | Spike (§1.4) and steady-limit check (§1.5, partial: 6 of 13 requests) before building; adapter `gdelt/0.1` as a best-effort background search (§14); live check passed after the timeout fix |
+| RSS feed registry and adapter | Already delivered by Milestone 2D (per-case feeds); kept as the dependable news path (§1.5, Q7) |
+| Wikidata lookup adapter | `wikidata/0.1`, allowlisted properties, public roles only for people (§6, §12); live check passed |
+| OpenOSINT adapter, after evaluation | Evaluated (§8, approved in Q2): its fitting module, RDAP/WHOIS, is implemented directly as `rdap/0.1` (§7, §13); its personal-data and scraping tools are not used; key-based tools and its agent and hosted API are deferred |
+| Source registry and per-provider rate limits | Provider registry with one request in flight, a minimum gap, and a cool-down per provider (`ProviderLimiter`); the system page shows each provider's state |
+| Collection logs and provenance | Every search and result is stored (`discovery_search`, `discovery_result`); a source added from a result keeps "Found via" with the provider, query, and time (DATA_MODEL §5.10) |
+
+| Exit criterion | Evidence |
+|---|---|
+| User can discover and add sources to a case | Live checks of 5A, 5B, 5C: a result added from each provider became a source, was indexed, and was cited in a supported answer (§12, §13, §14) |
+| Provider failures do not break the whole case workflow | A failure marks only that search (§4); tests `test_provider_failure_is_recorded_and_isolated`, `test_collection_failure_is_shown_and_can_be_retried`, and the GDELT refusal and retry tests (`test_gdelt.py`); in the first 5C live run all four GDELT attempts failed and only that search was marked failed |
+| Source attribution is preserved | Discovered sources store source URL, provider name, retrieval method, collection time, publication time when known, and the SHA-256 of the stored capture like any source, plus the link to their discovery result |
+
+Open items carried forward, none blocking: the rest of the GDELT steady-limit check (7 requests, when memory allows); threat-model remediation R2–R9 (`THREAT_MODEL.md` §8, proposed); the owner's aimlthreats.com report for this phase boundary (`THREAT_MODEL.md` §9).

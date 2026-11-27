@@ -109,7 +109,7 @@ Design (Accepted 2026-11-17): `RAG_DESIGN.md` Part 2 (spike results, retrieval, 
 | 4C | Answer progress view (steps, streamed draft); cloud answering with Groq and Gemini and the local model as fallback (ADR-0007, trial phase) | Implemented (2026-11-17); live check passed (`RAG_DESIGN.md` §11.1) |
 | 4D | Usability, requested by the project owner: "behind the scenes" processing timeline on the source page (`RAG_DESIGN.md` §6); console layout with a case sidebar, numbered case workflow (Sources, Feeds, Ask) with a next-step hint, a system status page, and an inspector beside each answer (Questions, Passage, Evidence) | Implemented (timeline 2026-11-17; console layout and inspector 2026-11-18) |
 
-Current test count: 825 backend and 97 frontend tests pass (after Milestone 5C).
+Current test count: 825 backend and 97 frontend tests pass (after Phase 5).
 
 Deliverables:
 - Case-scoped semantic retrieval.
@@ -124,7 +124,9 @@ Exit criteria:
 - No fabricated source references.
 
 ## Phase 5 — OSINT discovery
-Status: In progress
+Status: Implemented (2026-11-27)
+
+Verification: exit review in `OSINT_DESIGN.md` §15. Live checks of 5A, 5B, and 5C each added a discovered result to a case, indexed it, and cited it in a supported answer; provider failures stay with their search. 825 backend and 97 frontend tests pass.
 
 Design (Accepted 2026-11-26; proposed 2026-11-24): `OSINT_DESIGN.md` (spike results for GDELT, Wikidata, and RDAP; adapter contract and rate limits; OpenOSINT evaluation; milestones 5A–5C). The spike found that GDELT refuses most requests from this machine (§1.4), which is why the milestones run Wikidata, then RDAP, then GDELT (§11 Q7).
 

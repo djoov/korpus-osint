@@ -206,6 +206,11 @@ Scoring follows aimlthreats.com: `Risk = Likelihood × Impact + Control gap`, Li
 - **Timeout fix after the live check:** GDELT's connect limit is 30 s (total 90 s) because its TLS handshake takes about 10 s, and the robots.txt check of a call now uses that call's limits. A slow or hanging GDELT holds one serial `discover_search` job for at most 90 s per attempt (plus the same for its robots.txt), with at most 4 attempts; page fetches keep the default limits (T12 unchanged).
 - **No High threat added;** scores unchanged.
 
+## 7.5 Phase 5 boundary (2026-11-27)
+- Phase 5 adds three outbound providers (Wikidata, RDAP, GDELT), each covered by T19 (search words disclosed to the provider, with a notice) and T12 (provider abuse, per-provider limiter); RDAP adds T21 (outbound request forgery through a looked-up name); added results are untrusted content under T01 and T03.
+- Register after Phase 5: **no High threat**; the highest are T03 (17), T04 (16), T05 (16). R1 and R10 are implemented; R2–R9 remain proposed (§8).
+- Pending owner action (§9 step 3): fill in aimlthreats.com with the answers in §4 and keep the PDF export with this phase's records; differences from §6 are explained here afterwards.
+
 ## 8. Remediation backlog (proposed, needs approval)
 Ordered by risk. Each item names the threats it lowers and how it is verified.
 
