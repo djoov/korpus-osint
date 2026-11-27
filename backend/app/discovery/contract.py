@@ -26,6 +26,20 @@ class ProviderError(JobError):
     - fetch policy codes (`blocked_by_robots`, `http_404`, ...) pass through unchanged.
     """
 
+    def __init__(
+        self,
+        code: str,
+        detail: str = "",
+        *,
+        transient: bool = False,
+        retry_after: timedelta | None = None,
+        sent: bool = True,
+    ) -> None:
+        super().__init__(code, detail, transient=transient, retry_after=retry_after)
+        # False when Korpus did not send the request (its own limiter held it back), so a
+        # background job can wait without counting an attempt.
+        self.sent = sent
+
 
 # Fetch errors that mean "try again later", and the provider code they become.
 _TRANSIENT = {

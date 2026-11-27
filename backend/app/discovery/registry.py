@@ -6,6 +6,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.discovery.contract import DiscoveryAdapter
 from app.discovery.limiter import ProviderLimiter
+from app.discovery.providers.gdelt import GdeltAdapter
 from app.discovery.providers.rdap import RdapAdapter
 from app.discovery.providers.wikidata import WikidataAdapter
 from app.ingestion.collect import Collector
@@ -32,8 +33,11 @@ class ProviderRegistry:
         return list(self._by_name.values())
 
     def collectors(self) -> Mapping[str, Collector]:
-        """Adapters by the `retrieval_method` of the sources they collect."""
-        return {a.retrieval_method: a for a in self._by_name.values()}
+        """Adapters by the `retrieval_method` of the sources they collect. GDELT does
+        not collect: its articles are fetched as pages."""
+        return {
+            a.retrieval_method: a for a in self._by_name.values() if getattr(a, "collects", True)
+        }
 
 
 def build_providers(settings: Settings, fetcher: SafeFetcher) -> ProviderRegistry:
@@ -49,5 +53,6 @@ def build_providers(settings: Settings, fetcher: SafeFetcher) -> ProviderRegistr
                 ProviderLimiter("RDAP", settings.rdap_min_interval_s),
                 max_wait_s=settings.discovery_max_wait_s,
             ),
+            GdeltAdapter(fetcher, ProviderLimiter("GDELT", settings.gdelt_min_interval_s)),
         ]
     )

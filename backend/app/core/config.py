@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     # provider, at least this far apart.
     wikidata_min_interval_s: float = Field(default=1.0, ge=0.2, le=60)
     rdap_min_interval_s: float = Field(default=1.0, ge=0.2, le=60)
+    # GDELT: gap after a successful request; a 429 pauses it for 5 minutes (§1.4).
+    gdelt_min_interval_s: float = Field(default=10.0, ge=5.0, le=3600)
     # A lookup inside an API request waits at most this long for its turn.
     discovery_max_wait_s: float = Field(default=10.0, gt=0, le=120)
 

@@ -4,6 +4,13 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — GDELT news search (Phase 5, Milestone 5C)
+- **Discover → News:** search recent news worldwide through the GDELT Project with English keywords, a period of up to 30 days, and optional source language and country. Searches run in the background (`discover_search` job, migration `0011`), one at a time.
+- GDELT often refuses requests: a refused search waits 5, 15, then 30 minutes and the page says when it is tried next; after a refusal Korpus pauses GDELT for 5 minutes, and a search that meets that pause waits without using an attempt (new worker outcome `JobDeferred`).
+- An added article becomes a `news_article` source fetched like a manual URL; when GDELT saw it is not used as its publication date.
+- Fetch purpose `api_text` (GDELT's error line with status 200 is read as text) and per-call timeouts. `KORPUS_GDELT_MIN_INTERVAL_S`.
+- Threat model §7.4 review; no new High threat.
+
 ### Added — RDAP domain and network lookup (Phase 5, Milestone 5B)
 - **Discover → Domains & networks:** look up who registered a domain, or who holds an IP address, through rdap.org and the responsible registry. A pasted link works; only its host is sent. A subdomain unknown to the registry falls back to its registered domain. Private and reserved addresses are refused before anything is sent.
 - **Add to case** stores an `rdap_record` source: registrar, dates, status, name servers, DNSSEC, or the network and the organization holding it. Contact details (e-mail, phone, address), individuals, and nested contacts are never stored. The rendering is indexed and cited.

@@ -13,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.core.security import install_request_guards
 from app.db.session import build_engine, build_session_factory
+from app.discovery.jobs import DiscoverSearchHandler
 from app.discovery.registry import build_providers
 from app.discovery.router import router as discovery_router
 from app.feeds.router import router as feeds_router
@@ -60,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             answer_progress,
             fetcher=fetcher,
             collectors=providers.collectors(),
+            discover=DiscoverSearchHandler(providers),
         ),
         threads=settings.worker_threads,
         poll_interval_s=settings.worker_poll_interval_s,

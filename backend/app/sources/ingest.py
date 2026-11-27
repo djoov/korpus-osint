@@ -23,6 +23,7 @@ FETCHABLE_TYPES = frozenset(
     {
         SourceType.WEB_PAGE.value,
         SourceType.RSS_ITEM.value,
+        SourceType.NEWS_ARTICLE.value,
         SourceType.WIKIDATA_ENTITY.value,
         SourceType.RDAP_RECORD.value,
     }

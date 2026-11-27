@@ -16,6 +16,7 @@ class JobKind(StrEnum):
     POLL_FEED = "poll_feed"
     INDEX_DOCUMENT = "index_document"
     ANSWER_INQUIRY = "answer_inquiry"
+    DISCOVER_SEARCH = "discover_search"  # a slow discovery search (GDELT, OSINT_DESIGN.md §5)
 
 
 class JobStatus(StrEnum):
@@ -38,6 +39,7 @@ class IngestionJob(Base):
     document_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("document.id"))
     feed_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("feed.id"))
     inquiry_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("inquiry.id"))
+    discovery_search_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("discovery_search.id"))
     status: Mapped[str] = mapped_column(Text, default=JobStatus.QUEUED.value)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=DEFAULT_MAX_ATTEMPTS)
@@ -54,7 +56,7 @@ class IngestionJob(Base):
     __table_args__ = (
         CheckConstraint(
             "kind IN ('fetch_source', 'parse_document', 'poll_feed', 'index_document',"
-            " 'answer_inquiry')",
+            " 'answer_inquiry', 'discover_search')",
             name="kind_valid",
         ),
         CheckConstraint(
@@ -65,7 +67,8 @@ class IngestionJob(Base):
             " OR (kind = 'parse_document' AND source_id IS NOT NULL AND document_id IS NOT NULL)"
             " OR (kind = 'poll_feed' AND feed_id IS NOT NULL)"
             " OR (kind = 'index_document' AND source_id IS NOT NULL AND document_id IS NOT NULL)"
-            " OR (kind = 'answer_inquiry' AND inquiry_id IS NOT NULL)",
+            " OR (kind = 'answer_inquiry' AND inquiry_id IS NOT NULL)"
+            " OR (kind = 'discover_search' AND discovery_search_id IS NOT NULL)",
             name="target_matches_kind",
         ),
         CheckConstraint("attempts >= 0 AND max_attempts >= 1", name="attempts_valid"),
@@ -73,4 +76,5 @@ class IngestionJob(Base):
         Index(None, "source_id", "created_at"),
         Index(None, "feed_id", "created_at"),
         Index(None, "inquiry_id"),
+        Index(None, "discovery_search_id"),
     )

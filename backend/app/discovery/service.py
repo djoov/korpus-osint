@@ -25,7 +25,7 @@ from app.discovery.schemas import (
     DiscoverySearchSummary,
 )
 from app.jobs import queue
-from app.jobs.models import JobKind
+from app.jobs.models import DEFAULT_MAX_ATTEMPTS, IngestionJob, JobKind, JobStatus
 from app.jobs.queue import JobError
 from app.sources.models import Source, SourceStatus
 
@@ -70,7 +70,8 @@ def _fail(session: Session, search: DiscoverySearch, code: str, detail: str | No
 def run_search(
     session: Session, registry: ProviderRegistry, case_id: uuid.UUID, data: DiscoverySearchIn
 ) -> DiscoverySearch:
-    """Runs a quick lookup inside the request and stores it with its results.
+    """Runs a quick lookup inside the request and stores it with its results, or, for a
+    slow provider (GDELT), stores the search as queued and leaves it to a job.
 
     A provider failure is recorded on the search (status `failed`) and returned; it does
     not affect the rest of the case (OSINT_DESIGN.md §4, failure isolation).
@@ -81,17 +82,37 @@ def run_search(
     adapter = registry.get(data.provider)
     params = data.params.model_dump()
     now = utcnow()
+    background = getattr(adapter, "background", False)
     search = DiscoverySearch(
         case_id=case_id,
         provider=adapter.name,
         adapter=adapter.adapter,
         query=data.query,
         params=params,
-        status=SearchStatus.RUNNING.value,
+        status=(SearchStatus.QUEUED if background else SearchStatus.RUNNING).value,
         created_at=now,
-        started_at=now,
+        started_at=None if background else now,
     )
     session.add(search)
+    if background:
+        session.flush()
+        queue.enqueue(
+            session,
+            JobKind.DISCOVER_SEARCH,
+            case_id=case_id,
+            discovery_search_id=search.id,
+            max_attempts=getattr(adapter, "max_attempts", DEFAULT_MAX_ATTEMPTS),
+        )
+        session.commit()
+        logger.info(
+            "discovery search queued",
+            extra={
+                "provider": search.provider,
+                "case_id": str(case_id),
+                "search_id": str(search.id),
+            },
+        )
+        return search
     session.commit()  # the attempt is in the collection log even if the call never returns
 
     started = time.monotonic()
@@ -106,6 +127,15 @@ def run_search(
         _log(search, started)
         raise
 
+    store_results(session, search, items)
+    session.commit()
+    _log(search, started)
+    return search
+
+
+def store_results(session: Session, search: DiscoverySearch, items: list[DiscoveredItem]) -> None:
+    """Adds the results (deduplicated, ranked from 1) and marks the search succeeded.
+    The caller commits."""
     seen: set[str] = set()
     unique: list[DiscoveredItem] = []
     for item in items:
@@ -116,7 +146,7 @@ def run_search(
         session.add(
             DiscoveryResult(
                 search_id=search.id,
-                case_id=case_id,
+                case_id=search.case_id,
                 rank=rank,
                 external_id=item.external_id,
                 url=item.url,
@@ -126,10 +156,41 @@ def run_search(
         )
     search.status = SearchStatus.SUCCEEDED.value
     search.result_count = len(unique)
+    search.error_code = None
+    search.error_detail = None
     search.finished_at = utcnow()
-    session.commit()
-    _log(search, started)
-    return search
+
+
+def _job_state(session: Session, ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, object]]:
+    """For searches that run as jobs: attempts so far and when the next one is due."""
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(
+            IngestionJob.discovery_search_id,
+            IngestionJob.attempts,
+            IngestionJob.max_attempts,
+            IngestionJob.next_attempt_at,
+            IngestionJob.status,
+        ).where(IngestionJob.discovery_search_id.in_(ids))
+    ).all()
+    state: dict[uuid.UUID, dict[str, object]] = {}
+    for search_id, attempts, max_attempts, next_at, status in rows:
+        if search_id is None:
+            continue
+        state[search_id] = {
+            "attempts": attempts,
+            "max_attempts": max_attempts,
+            "next_attempt_at": next_at if status == JobStatus.QUEUED.value else None,
+        }
+    return state
+
+
+def _summary(search: DiscoverySearch, job: dict[str, object] | None) -> DiscoverySearchSummary:
+    summary = DiscoverySearchSummary.model_validate(search)
+    if job:
+        summary = summary.model_copy(update=job)
+    return summary
 
 
 def list_searches(
@@ -149,7 +210,8 @@ def list_searches(
         .limit(limit)
         .offset(offset)
     ).all()
-    return [DiscoverySearchSummary.model_validate(r) for r in rows], total
+    jobs = _job_state(session, [r.id for r in rows])
+    return [_summary(r, jobs.get(r.id)) for r in rows], total
 
 
 def get_search_detail(session: Session, search_id: uuid.UUID) -> DiscoverySearchDetail:
@@ -174,7 +236,7 @@ def get_search_detail(session: Session, search_id: uuid.UUID) -> DiscoverySearch
             if url is not None
         }
     return DiscoverySearchDetail(
-        **DiscoverySearchSummary.model_validate(search).model_dump(),
+        **_summary(search, _job_state(session, [search.id]).get(search.id)).model_dump(),
         results=[
             DiscoveryResultRead(
                 id=r.id,
@@ -233,7 +295,7 @@ def add_result(
         submitted_url=result.url,
         canonical_url=result.url,
         title=result.title,
-        source_name=fields.source_name,
+        source_name=fields.source_name or None,
         status=SourceStatus.PENDING.value,
         discovery_result_id=result.id,
     )

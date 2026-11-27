@@ -20,6 +20,20 @@ class WikidataParams(BaseModel):
     )
 
 
+class GdeltParams(BaseModel):
+    """GDELT DOC API filters (OSINT_DESIGN.md §5). Ranges are in days only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    timespan: Literal["1d", "3d", "7d", "14d", "30d"] = "7d"
+    language: Literal["any", "indonesian", "english"] = "any"
+    country: Literal[
+        "any", "indonesia", "malaysia", "singapore", "australia", "unitedstates", "unitedkingdom"
+    ] = "any"
+    max_records: int = Field(default=50, ge=10, le=250)
+    sort: Literal["date", "relevance"] = "date"
+
+
 class RdapParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -66,7 +80,24 @@ class RdapSearchIn(BaseModel):
         return value
 
 
-DiscoverySearchIn = Annotated[WikidataSearchIn | RdapSearchIn, Field(discriminator="provider")]
+class GdeltSearchIn(BaseModel):
+    """English keywords: GDELT matches its English translations of each article."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["gdelt"]
+    query: str = Field(min_length=1, max_length=300)
+    params: GdeltParams = Field(default_factory=GdeltParams)
+
+    @field_validator("query")
+    @classmethod
+    def _clean_query(cls, value: str) -> str:
+        return _clean(value)
+
+
+DiscoverySearchIn = Annotated[
+    WikidataSearchIn | RdapSearchIn | GdeltSearchIn, Field(discriminator="provider")
+]
 
 
 class DiscoveryResultRead(BaseModel):
@@ -99,6 +130,12 @@ class DiscoverySearchSummary(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    # Searches that run as background jobs (GDELT): tries so far and the next one.
+    attempts: int | None = None
+    max_attempts: int | None = None
+    next_attempt_at: datetime | None = Field(
+        default=None, description="When a waiting search is tried next; null otherwise."
+    )
 
 
 class DiscoverySearchDetail(DiscoverySearchSummary):

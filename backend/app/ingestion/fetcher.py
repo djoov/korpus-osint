@@ -45,8 +45,10 @@ def user_agent(contact: str = "") -> str:
     return f"Korpus/{__version__} (local investigative research tool; {contact})"
 
 
-# `api`: JSON from a discovery provider's API (OSINT_DESIGN.md §4).
-Purpose = Literal["page", "feed", "robots", "api"]
+# `api`: JSON from a discovery provider's API (OSINT_DESIGN.md §4). `api_text`: the same,
+# for a provider that reports errors as a text or HTML page with status 200 (GDELT); the
+# adapter reads such a body as text and never parses it as HTML.
+Purpose = Literal["page", "feed", "robots", "api", "api_text"]
 
 HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 FEED_TYPES = frozenset(
@@ -265,7 +267,17 @@ _ALLOWED: dict[Purpose, frozenset[str]] = {
     "feed": FEED_TYPES,
     "robots": frozenset({TEXT}),
     "api": JSON_TYPES,
+    "api_text": JSON_TYPES | HTML_TYPES | {TEXT},
 }
+
+
+@dataclass(frozen=True)
+class Timeouts:
+    """Per-call limits for a slow API (GDELT answers in 12-25 s, OSINT_DESIGN.md §1.1)."""
+
+    connect_s: float
+    read_s: float
+    total_s: float
 
 
 # --- fetcher ------------------------------------------------------------------------
@@ -294,16 +306,16 @@ class SafeFetcher:
         if wait > 0:
             self.sleep(wait)
 
-    def _client(self) -> httpx2.Client:
+    def _client(self, timeouts: "Timeouts | None" = None) -> httpx2.Client:
         lim = self.limits
+        connect = timeouts.connect_s if timeouts else lim.connect_timeout_s
+        read = timeouts.read_s if timeouts else lim.read_timeout_s
         return httpx2.Client(
             transport=self.transport,
             follow_redirects=False,
             trust_env=False,
             cookies=http.cookiejar.CookieJar(policy=_NoCookies()),
-            timeout=httpx2.Timeout(
-                connect=lim.connect_timeout_s, read=lim.read_timeout_s, write=10.0, pool=5.0
-            ),
+            timeout=httpx2.Timeout(connect=connect, read=read, write=10.0, pool=5.0),
             headers={"User-Agent": self.user_agent, "Accept": "*/*"},
         )
 
@@ -313,7 +325,7 @@ class SafeFetcher:
             return lim.max_robots_bytes
         if purpose == "feed":
             return lim.max_feed_bytes
-        if purpose == "api":
+        if purpose in ("api", "api_text"):
             return lim.max_api_bytes
         return lim.max_pdf_bytes if declared == PDF else lim.max_html_bytes
 
@@ -323,6 +335,7 @@ class SafeFetcher:
         purpose: Purpose = "page",
         conditional: Mapping[str, str] | None = None,
         accept: str | None = None,
+        timeouts: Timeouts | None = None,
     ) -> FetchResult:
         """Fetch `url`. Raises JobError with a FETCH_POLICY §8 code on any failure.
 
@@ -339,14 +352,14 @@ class SafeFetcher:
         if accept:
             request_headers["Accept"] = accept
         started = self.clock()
-        deadline = started + self.limits.total_timeout_s
+        deadline = started + (timeouts.total_s if timeouts else self.limits.total_timeout_s)
         current = url
         try:
-            with self._client() as client:
+            with self._client(timeouts) as client:
                 for hop in range(self.limits.max_redirects + 1):
                     parts = validate_url(current)
                     host = host_of(current)
-                    exempt = purpose == "api" and is_documented_api(current)
+                    exempt = purpose in ("api", "api_text") and is_documented_api(current)
                     if purpose != "robots" and self.robots is not None and not exempt:
                         self.robots.check(current)
                     self._polite(host)
@@ -439,6 +452,14 @@ class SafeFetcher:
         body = b"".join(chunks)
         effective = sniff(body, declared)
         if effective is None and purpose == "robots":
+            effective = TEXT
+        if (
+            effective is None
+            and purpose == "api_text"
+            and declared in HTML_TYPES | {TEXT}
+            and b"\x00" not in body[:65536]
+        ):
+            # GDELT labels a one-line plain error message text/html (OSINT_DESIGN.md §1.1).
             effective = TEXT
         if purpose == "feed" and effective not in FEED_TYPES and looks_like_feed(body):
             effective = "application/xml"

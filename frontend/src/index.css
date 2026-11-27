@@ -529,7 +529,8 @@ button:disabled {
 }
 
 input,
-textarea {
+textarea,
+select {
   font: inherit;
   font-size: var(--step-0);
   padding: 7px 10px;
@@ -1979,7 +1980,8 @@ mark.passage-mark {
 button,
 .button,
 input,
-textarea {
+textarea,
+select {
   border-radius: 8px;
 }
 
@@ -2450,6 +2452,11 @@ button:disabled:not(.secondary):not(.quiet):not(.link):not(.cite) {
 
 .discover .intake-form__row select {
   flex: 0 0 auto;
+  cursor: pointer;
+}
+
+.discover-filters {
+  margin-top: 8px;
 }
 
 .discover-results__head {

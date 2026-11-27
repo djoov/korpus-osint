@@ -2,19 +2,25 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from
 import { Link } from "react-router";
 
 import {
+  DEFAULT_GDELT,
   type DiscoveryResult,
   type DiscoverySearch,
   type DiscoverySearchDetail,
+  type GdeltParams,
   type ProviderName,
   type WikidataLanguage,
   addResult,
   detailText,
   getSearch,
+  isPending,
   listSearches,
+  runGdeltSearch,
   runRdapLookup,
   runWikidataSearch,
 } from "../api/discovery";
+import { POLL_MS } from "../api/sources";
 import { formatDateTime, formatRelative, plural, safeHttpUrl } from "../format";
+import { describeProblem } from "../problems";
 import { ErrorMessage } from "./ErrorMessage";
 import { ProblemNote } from "./ProblemNote";
 
@@ -22,6 +28,11 @@ const LANGUAGES: { value: WikidataLanguage; label: string }[] = [
   { value: "id", label: "Bahasa Indonesia" },
   { value: "en", label: "English" },
 ];
+
+interface RunOptions {
+  language: WikidataLanguage;
+  gdelt: GdeltParams;
+}
 
 /** What differs between providers; the search, results, and history work the same. */
 interface ProviderView {
@@ -32,10 +43,35 @@ interface ProviderView {
   hint: ReactNode;
   withLanguage: boolean;
   empty: string;
-  run: (caseId: string, query: string, language: WikidataLanguage) => Promise<DiscoverySearchDetail>;
+  run: (caseId: string, query: string, options: RunOptions) => Promise<DiscoverySearchDetail>;
   source: string;
   details: (result: DiscoveryResult) => ReactNode;
+  /** Whether the result's URL opens the item itself (a Wikidata page, a news article). */
+  linkResult: boolean;
+  submit: string;
 }
+
+const TIMESPANS: { value: GdeltParams["timespan"]; label: string }[] = [
+  { value: "1d", label: "Last day" },
+  { value: "3d", label: "Last 3 days" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "14d", label: "Last 14 days" },
+  { value: "30d", label: "Last 30 days" },
+];
+const SOURCE_LANGUAGES: { value: GdeltParams["language"]; label: string }[] = [
+  { value: "any", label: "Any language" },
+  { value: "indonesian", label: "Indonesian sources" },
+  { value: "english", label: "English sources" },
+];
+const COUNTRIES: { value: GdeltParams["country"]; label: string }[] = [
+  { value: "any", label: "Any country" },
+  { value: "indonesia", label: "Indonesia" },
+  { value: "malaysia", label: "Malaysia" },
+  { value: "singapore", label: "Singapore" },
+  { value: "australia", label: "Australia" },
+  { value: "unitedstates", label: "United States" },
+  { value: "unitedkingdom", label: "United Kingdom" },
+];
 
 const VIEWS: ProviderView[] = [
   {
@@ -52,8 +88,10 @@ const VIEWS: ProviderView[] = [
     ),
     withLanguage: true,
     empty: "Wikidata has no item matching these words. Try another spelling or language.",
-    run: runWikidataSearch,
+    run: (caseId, query, options) => runWikidataSearch(caseId, query, options.language),
     source: "Wikidata",
+    linkResult: true,
+    submit: "Search",
     details: (result) => {
       const description = detailText(result, "description");
       const alias = detailText(result, "matched_alias");
@@ -83,6 +121,8 @@ const VIEWS: ProviderView[] = [
     empty: "No registration record found. The domain may not exist, or its registry has no RDAP service.",
     run: (caseId, query) => runRdapLookup(caseId, query),
     source: "RDAP",
+    linkResult: false,
+    submit: "Look up",
     details: (result) => {
       const facts = [
         detailText(result, "registrar") && `Registrar ${detailText(result, "registrar")}`,
@@ -95,7 +135,75 @@ const VIEWS: ProviderView[] = [
       return <div className="source-row__meta">{facts.map((f) => <span key={String(f)}>{f}</span>)}</div>;
     },
   },
+  {
+    provider: "gdelt",
+    tab: "News",
+    label: "Search recent news worldwide (GDELT), with English keywords",
+    placeholder: "flood relief Jakarta",
+    hint: (
+      <>
+        Your keywords are sent to the GDELT Project (api.gdeltproject.org). GDELT matches its English
+        translations of each article, so write the keywords in English and choose Indonesian sources below
+        if you want them. GDELT often refuses requests: a search can wait several minutes and is tried
+        again automatically. News discovery by{" "}
+        <a href="https://www.gdeltproject.org/" target="_blank" rel="noopener noreferrer">
+          the GDELT Project
+        </a>
+        .
+      </>
+    ),
+    withLanguage: false,
+    empty: "GDELT found no article for these keywords in this period. Try other English keywords or a longer period.",
+    run: (caseId, query, options) => runGdeltSearch(caseId, query, options.gdelt),
+    source: "GDELT",
+    linkResult: true,
+    submit: "Search news",
+    details: (result) => {
+      const seen = detailText(result, "seen_by_gdelt");
+      const facts = [
+        detailText(result, "domain"),
+        detailText(result, "language"),
+        detailText(result, "sourcecountry"),
+      ].filter(Boolean);
+      return (
+        <div className="source-row__meta">
+          {facts.map((f) => (
+            <span key={String(f)}>{f}</span>
+          ))}
+          {seen && <span title="When GDELT saw the article; not its publication date">seen by GDELT {formatDateTime(seen)}</span>}
+        </div>
+      );
+    },
+  },
 ];
+
+/** Why a search is not done yet, in plain words. */
+function PendingNote({ search }: { search: DiscoverySearch }) {
+  if (search.status === "running") {
+    return (
+      <p className="notice" role="status">
+        {search.provider === "gdelt" ? "GDELT is searching; this takes 10 to 30 seconds." : "Searching…"}
+      </p>
+    );
+  }
+  const attempt =
+    search.attempts && search.max_attempts ? ` (attempt ${search.attempts} of ${search.max_attempts})` : "";
+  if (search.error_code && search.next_attempt_at) {
+    return (
+      <p className="notice" role="status">
+        {describeProblem(search.error_code).title}
+        {search.provider === "gdelt" ? ": GDELT is refusing requests right now" : ""}. Korpus tries again at{" "}
+        <time dateTime={search.next_attempt_at}>{formatDateTime(search.next_attempt_at)}</time>
+        {attempt}. You can leave this page.
+      </p>
+    );
+  }
+  return (
+    <p className="notice" role="status">
+      Waiting for its turn{attempt}. Searches are sent one at a time.
+    </p>
+  );
+}
 
 function SearchSummary({ search }: { search: DiscoverySearch }) {
   if (search.status === "failed") return <span className="badge badge--bad">Failed</span>;
@@ -118,16 +226,16 @@ function ResultRow({
   adding: boolean;
   onAdd: (result: DiscoveryResult) => void;
 }) {
-  const link = view.provider === "wikidata" ? safeHttpUrl(result.url) : null;
+  const link = view.linkResult ? safeHttpUrl(result.url) : null;
   return (
     <li className="feed-row discover-result">
       <div className="feed-row__main">
         <strong className="feed-row__title">{result.title ?? result.external_id}</strong>
-        {view.provider === "wikidata" && (
+        {view.linkResult && (
           <div className="source-row__meta">
             {link ? (
               <a href={link} target="_blank" rel="noopener noreferrer">
-                {result.external_id}
+                {view.provider === "wikidata" ? result.external_id : "Open the article"}
               </a>
             ) : (
               <span>{result.external_id}</span>
@@ -168,6 +276,7 @@ function ProviderSearch({
 }) {
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState<WikidataLanguage>("id");
+  const [gdelt, setGdelt] = useState<GdeltParams>(DEFAULT_GDELT);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [history, setHistory] = useState<DiscoverySearch[] | null>(null);
@@ -188,6 +297,25 @@ function ProviderSearch({
     return () => controller.abort();
   }, [caseId, view.provider, version]);
 
+  // A background search (GDELT) is followed until it is done.
+  const pending = selected !== null && isPending(selected);
+  useEffect(() => {
+    if (!selected || !isPending(selected)) return;
+    const timer = setTimeout(() => {
+      getSearch(selected.id).then(
+        (fresh) => {
+          setSelected(fresh);
+          if (!isPending(fresh)) {
+            reloadHistory();
+            onSearched();
+          }
+        },
+        () => undefined,
+      );
+    }, POLL_MS * 1.5);
+    return () => clearTimeout(timer);
+  }, [selected, reloadHistory, onSearched]);
+
   async function open(id: string) {
     setError(null);
     try {
@@ -204,7 +332,7 @@ function ProviderSearch({
     setBusy(true);
     setError(null);
     try {
-      setSelected(await view.run(caseId, text, language));
+      setSelected(await view.run(caseId, text, { language, gdelt }));
       reloadHistory();
       onSearched();
     } catch (e) {
@@ -260,9 +388,46 @@ function ProviderSearch({
                 </select>
               )}
               <button type="submit" disabled={busy || query.trim().length < 2}>
-                {busy ? "Searching…" : view.withLanguage ? "Search" : "Look up"}
+                {busy ? "Searching…" : view.submit}
               </button>
             </div>
+            {view.provider === "gdelt" && (
+              <div className="intake-form__row discover-filters">
+                <select
+                  aria-label="Period"
+                  value={gdelt.timespan}
+                  onChange={(e) => setGdelt({ ...gdelt, timespan: e.target.value as GdeltParams["timespan"] })}
+                >
+                  {TIMESPANS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Source language"
+                  value={gdelt.language}
+                  onChange={(e) => setGdelt({ ...gdelt, language: e.target.value as GdeltParams["language"] })}
+                >
+                  {SOURCE_LANGUAGES.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Source country"
+                  value={gdelt.country}
+                  onChange={(e) => setGdelt({ ...gdelt, country: e.target.value as GdeltParams["country"] })}
+                >
+                  {COUNTRIES.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <p className="hint">{view.hint}</p>
           </form>
         </div>
@@ -280,6 +445,7 @@ function ProviderSearch({
               {view.source}, {formatRelative(selected.created_at)}
             </span>
           </header>
+          {pending && <PendingNote search={selected} />}
           {selected.status === "failed" && selected.error_code && (
             <ProblemNote code={selected.error_code} detail={selected.error_detail} lead="The search failed" />
           )}
@@ -362,9 +528,13 @@ export function DiscoverPanel({ caseId, archived, onSourcesChanged, onCount }: P
   // The step's count covers every provider, whichever tab is open.
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all(VIEWS.map((v) => listSearches(caseId, v.provider, controller.signal))).then(
-      (lists) => onCount?.(lists.reduce((sum, list) => sum + list.total, 0)),
-      () => undefined,
+    // A provider whose list fails to load does not hide the others' searches.
+    Promise.allSettled(VIEWS.map((v) => listSearches(caseId, v.provider, controller.signal))).then(
+      (lists) => {
+        if (controller.signal.aborted) return;
+        const loaded = lists.flatMap((r) => (r.status === "fulfilled" ? [r.value.total] : []));
+        if (loaded.length) onCount?.(loaded.reduce((sum, n) => sum + n, 0));
+      },
     );
     return () => controller.abort();
   }, [caseId, version, onCount]);

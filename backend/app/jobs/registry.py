@@ -46,11 +46,12 @@ def build_handlers(
     *,
     fetcher: SafeFetcher | None = None,
     collectors: Mapping[str, Collector] | None = None,
+    discover: JobHandler | None = None,
 ) -> Mapping[str, JobHandler]:
     # One fetcher for every kind (and for discovery lookups in requests), so the per-host
     # politeness delay and the robots.txt cache are shared.
     fetcher = fetcher or build_fetcher(settings)
-    return {
+    handlers: dict[str, JobHandler] = {
         JobKind.FETCH_SOURCE.value: FetchSourceHandler(fetcher, blobs, collectors),
         JobKind.PARSE_DOCUMENT.value: ParseDocumentHandler(blobs, settings.parse_max_pdf_pages),
         JobKind.POLL_FEED.value: PollFeedHandler(fetcher, settings.feed_max_entries_per_poll),
@@ -69,3 +70,6 @@ def build_handlers(
             progress=answer_progress,
         ),
     }
+    if discover is not None:
+        handlers[JobKind.DISCOVER_SEARCH.value] = discover
+    return handlers

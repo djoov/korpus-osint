@@ -83,3 +83,34 @@ def test_contact_setting_accepts_url_or_email(value: str) -> None:
 def test_contact_setting_rejects_other_text(value: str) -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, db_password="x", contact=value)  # type: ignore[call-arg]
+
+
+def test_api_text_reads_plain_error_pages_but_api_does_not() -> None:
+    """GDELT reports a bad query as `200 text/html` holding one line of plain text."""
+    routes = Routes(
+        {
+            URL: httpx2.Response(
+                200, headers={"content-type": "text/html"}, content=b"Invalid query."
+            )
+        }
+    )
+    fetcher = make_fetcher(routes)
+    result = fetcher.fetch(URL, purpose="api_text")
+    assert (result.content_type, result.body) == ("text/plain", b"Invalid query.")
+    with pytest.raises(JobError) as exc:
+        fetcher.fetch(URL, purpose="api")
+    assert exc.value.code == "unsupported_content_type"
+
+
+def test_per_call_timeouts_bound_the_whole_request() -> None:
+    from app.ingestion.fetcher import Timeouts
+
+    clock = iter([0.0, 0.0, 100.0, 100.0, 100.0])
+    routes = Routes(
+        {URL: httpx2.Response(200, headers={"content-type": "application/json"}, content=b"{}")}
+    )
+    fetcher = make_fetcher(routes)
+    fetcher.clock = lambda: next(clock, 100.0)
+    with pytest.raises(JobError) as exc:
+        fetcher.fetch(URL, purpose="api", timeouts=Timeouts(connect_s=1, read_s=1, total_s=5))
+    assert exc.value.code == "timeout"

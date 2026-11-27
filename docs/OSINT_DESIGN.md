@@ -59,6 +59,20 @@ Three runs, 27 requests in about 40 minutes:
 
 **Assessment:** the API works and its format is stable, but from this machine it currently allows about **one search every several minutes**, and it may refuse more. GDELT is usable only as a best-effort, slow provider, not as an interactive search.
 
+### 1.5 GDELT steady-limit check (2026-11-27, §11 Q7)
+One request every 10 minutes, a different English query each time, 25 records, 3 days. Planned: 13 requests over two hours. **Stopped after 6 requests** (05:28 UTC) by Claude Code because the machine was low on memory; it was not restarted. The first request came after about 12 hours without any GDELT request from this machine.
+
+| # | Time (UTC) | Answer | Articles | Seconds |
+|---|---|---|---|---|
+| 1 | 04:37 | 429 | — | 13.1 |
+| 2 | 04:47 | 200 | 25 | 13.1 |
+| 3 | 04:57 | 429 | — | 11.1 |
+| 4 | 05:07 | 429 | — | 12.3 |
+| 5 | 05:17 | 429 | — | 12.7 |
+| 6 | 05:27 | 429 | — | 12.0 |
+
+**Result:** 1 of 6 answered at 10-minute spacing, so the refusals of §1.4 are not caused by Korpus asking too often; GDELT refuses most requests from this machine whatever the pace. With the back-off of §14 (4 attempts over about 50 minutes), a search succeeds with roughly even odds if this rate holds (1 − (5/6)⁴ ≈ 0.52), from a sample too small to be more than a rough guide. GDELT therefore ships as a best-effort provider, as decided in Q7, and the per-case RSS feeds remain the dependable way to follow news.
+
 ## 2. Consequences of the spike
 - **GDELT runs as a background job**, never inside an API request: 12–25 s per call plus waiting for the rate limit is longer than a request should block. The answer page already shows progress for slow work, and the discovery view does the same.
 - **One GDELT request at a time, with a gap of at least 5 minutes after a 429**, shared by everything in the process. Without `Retry-After`, a 429 is retried after 5, 15, and 30 minutes, then the search fails as `provider_rate_limited`. The UI says plainly "GDELT is refusing requests; Korpus tries again at 14:35", so a slow search does not look broken. Successful requests keep a 10 s gap.
@@ -98,7 +112,7 @@ A provider failure marks only that search as failed, with its code and message. 
 
 ## 5. GDELT news search (adapter `gdelt/0.1`)
 - Parameters: query text, time span (1 day to 3 months, default 7 days), optional source language and source country, number of results (default 50, at most 250), sort by date or relevance.
-- A search is a `discover` job. The UI shows it as queued, waiting for the provider, running, done, or failed, with the elapsed time.
+- A search is a `discover_search` job (§14). The UI shows it as queued, waiting for the provider (with the next try), running, done, or failed.
 - Results show title, domain, language, country, and when GDELT saw the article. Results already in the case (same canonical URL) are marked "already a source".
 - **Add to case** creates a `news_article` source with `retrieval_method = gdelt_api`, `adapter = gdelt/0.1`, `submitted_url` = the result URL, and `discovery_result_id` set. The article is then fetched with the normal fetch policy (robots.txt, size limits) like a manual URL. `socialimage` is not fetched.
 - Attribution: the result list says "News discovery by the GDELT Project" with a link.
@@ -210,3 +224,14 @@ This order follows the proposal in §11 Q7. If the owner keeps GDELT first, 5A t
 - **Limiter.** One request in flight, 1 s apart (`KORPUS_RDAP_MIN_INTERVAL_S`); a 429 cools down for its `Retry-After` (default 10 s, at most 5 min). rdap.org and the registries answered robots.txt with 4xx, so the normal robots rule allows them; no exemption is needed.
 - **Providers panel.** `GET /api/discovery/providers` adds, per provider, the number of searches, the last success, and the last failure with its code, read from the collection log; the system page shows them with the cool-down. RSS feeds are not listed as a provider: they are per case and have no shared log yet; the panel says where they are.
 - **Live check (2026-11-27).** A pasted `https://www.kompas.co.id/read/…` link → `kompas.co.id` (PT Jetcoms Netindo, registered 1998-01-01); `8.8.8.8` → 8.8.8.0–8.8.8.255 held by Google LLC, United States; `bücher.de` → no result; `10.0.0.1` → 422 before any request. Both records were collected (no contact data), indexed, and answered with supported citations by Groq: "Registrar domain kompas.co.id adalah PT Jetcoms Netindo, dan domain tersebut didaftarkan pada tanggal 1 Januari 1998 [S1]" and "Google LLC, Amerika Serikat [S1]". The backend log contained neither the domain, the pasted link, nor the questions.
+
+## 14. Implementation notes (Milestone 5C, 2026-11-27)
+- **Threats and controls:** reviewed in `THREAT_MODEL.md` §7.4 (new flow: English keywords to api.gdeltproject.org; arbitrary news sites become candidate sources).
+- **Steady-limit check (§11 Q7):** results in §1.5 (6 of 13 planned requests; 1 answered). GDELT ships as a best-effort provider, as decided.
+- **Background job.** A GDELT search is stored as `queued` and a `discover_search` job runs it (`ingestion_job.discovery_search_id`, migration `0011`). The job kind is serial: one GDELT search at a time across the worker threads. `POST /api/cases/{id}/discovery/searches` answers `201` with `status: queued`; the UI follows the search until it is done.
+- **Back-off.** A refused request (429, a timeout, or a connection error) counts as an attempt; the search waits 5, 15, then 30 minutes (4 attempts in all) and then fails with the last error code. While waiting, the search shows `queued` with the error code, the attempt, and `next_attempt_at`, and the UI says "GDELT is refusing requests right now. Korpus tries again at …".
+- **Waiting is not an attempt.** After a 429 Korpus itself holds GDELT requests back for 5 minutes (`COOL_DOWN_S`). A job that meets this pause sends nothing and is put back without counting the attempt (`JobDeferred`, a new worker outcome), so several queued searches cannot use up each other's retries. Successful requests keep a 10 s gap (`KORPUS_GDELT_MIN_INTERVAL_S`).
+- **Reading GDELT.** New fetch purpose `api_text`: JSON is parsed; a text or HTML body (GDELT's one-line error with status 200, sometimes plain text labelled `text/html`) is read as text, tags removed, at most 300 characters, and reported as `provider_query_rejected`; it is never parsed as HTML. `{}` is no results. Per-call limits: connect 10 s, read 60 s, total 75 s.
+- **Parameters** (validated, `422` otherwise): period 1, 3, 7, 14, or 30 days (default 7; §5 planned up to 3 months, but only day ranges up to 30 were checked), source language any/Indonesian/English, source country from a short list, 10–250 results (default 50), sort by date or relevance. They become GDELT operators (`sourcelang:`, `sourcecountry:`) and query parameters.
+- **Results.** Articles whose URL passes the fetch policy's URL rules, deduplicated by canonical URL (tracking parameters removed), with domain, language, country, and `seen_by_gdelt` (ISO time). `socialimage` is not kept. Added results become `news_article` sources (`retrieval_method = gdelt_api`, publisher = the domain) and are fetched as pages by the normal `fetch_source` job; GDELT is not a collector. `seen_by_gdelt` never fills `published_at`; the page's own metadata does, as for any page.
+- **Interface.** Discover → **News**: English keywords, period, source language, source country; the notice names api.gdeltproject.org, explains the English keywords, warns that searches can wait several minutes, and credits the GDELT Project. Results link to the article (opened by the user's browser, `noopener noreferrer`).

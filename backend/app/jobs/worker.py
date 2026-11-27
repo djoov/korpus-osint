@@ -118,6 +118,17 @@ class Worker:
                 "job succeeded",
                 extra=log | {"duration_ms": round((time.monotonic() - started) * 1000)},
             )
+        except queue.JobDeferred as deferred:
+            with self._sessions() as session:
+                if queue.mark_deferred(session, job, deferred.delay):
+                    session.commit()
+                else:
+                    session.rollback()
+            logger.info(
+                "job deferred",
+                extra=log
+                | {"reason": deferred.code, "delay_s": round(deferred.delay.total_seconds())},
+            )
         except JobError as error:
             self._fail(handler, job, error, log)
         except Exception as exc:

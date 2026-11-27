@@ -49,6 +49,10 @@ export interface DiscoverySearch {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  /** Background searches (GDELT): tries so far, the limit, and when it is tried next. */
+  attempts?: number | null;
+  max_attempts?: number | null;
+  next_attempt_at?: string | null;
 }
 
 export interface DiscoverySearchDetail extends DiscoverySearch {
@@ -90,6 +94,35 @@ export function runRdapLookup(caseId: string, query: string): Promise<DiscoveryS
     `/cases/${encodeURIComponent(caseId)}/discovery/searches`,
     { method: "POST", body: { provider: "rdap", query }, timeoutMs: SEARCH_TIMEOUT_MS },
   );
+}
+
+export interface GdeltParams {
+  timespan: "1d" | "3d" | "7d" | "14d" | "30d";
+  language: "any" | "indonesian" | "english";
+  country: "any" | "indonesia" | "malaysia" | "singapore" | "australia" | "unitedstates" | "unitedkingdom";
+  max_records: number;
+  sort: "date" | "relevance";
+}
+
+export const DEFAULT_GDELT: GdeltParams = {
+  timespan: "7d",
+  language: "any",
+  country: "any",
+  max_records: 50,
+  sort: "date",
+};
+
+/** GDELT: queued and answered in the background (201 with status "queued"). */
+export function runGdeltSearch(caseId: string, query: string, params: GdeltParams): Promise<DiscoverySearchDetail> {
+  return apiRequest<DiscoverySearchDetail>(`/cases/${encodeURIComponent(caseId)}/discovery/searches`, {
+    method: "POST",
+    body: { provider: "gdelt", query, params },
+  });
+}
+
+/** A search still waiting for or doing its work. */
+export function isPending(search: DiscoverySearch): boolean {
+  return search.status === "queued" || search.status === "running";
 }
 
 export function listSearches(

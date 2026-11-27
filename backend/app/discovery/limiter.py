@@ -47,6 +47,7 @@ class ProviderLimiter:
                 f"Another request to {self.label} is still running.",
                 transient=True,
                 retry_after=timedelta(seconds=self.min_interval_s),
+                sent=False,
             )
         try:
             with self._state:
@@ -58,6 +59,7 @@ class ProviderLimiter:
                     f"{self.label} asked Korpus to slow down; try again in {wait:.0f} s.",
                     transient=True,
                     retry_after=timedelta(seconds=wait),
+                    sent=False,
                 )
             if wait > 0:
                 self._sleep(wait)

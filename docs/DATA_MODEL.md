@@ -269,6 +269,7 @@ Design and reasons: `OSINT_DESIGN.md` §9 and §12.
 **d) Conventions:**
 - A `wikidata_entity` capture stores the filtered entity JSON (`content_type = application/json`, `parser = wikidata/0.1`); `extracted_text` is its plain-text rendering, which starts with "Wikidata statements (crowd-sourced, unverified)". The stored bytes contain only allowlisted fields.
 - Wikidata's `modified` time is an edit time, not a publication date, and does not fill `published_at`.
+- (5C) A GDELT result added to a case is a `news_article` source (`retrieval_method = gdelt_api`, `source_name` = the article's domain) fetched as a page. GDELT's `seendate` stays in `discovery_result.details.seen_by_gdelt` and never fills `published_at`. `ingestion_job.discovery_search_id` (migration `0011`) links a `discover_search` job to its search.
 - (5B) An `rdap_record` capture stores the filtered RDAP object as JSON with `served_by` (the registry URL that answered); `source.canonical_url` is the rdap.org URL (`https://rdap.org/domain/<name>` or `/ip/<address>`), `final_url` the registry URL. Registration and expiration dates are registry facts, not publication dates, and do not fill `published_at`.
 
 ## 6. Provenance chain, end to end

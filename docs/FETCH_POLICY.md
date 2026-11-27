@@ -1,7 +1,7 @@
 # Fetch Policy — Korpus
 
 - Status: **Accepted** (2026-11-11). Implemented for manual URLs in Milestone 2B (`backend/app/ingestion/`), for uploads in 2C (`backend/app/sources/upload.py`), and for feeds in 2D (`backend/app/feeds/`).
-- Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, articles linked from feeds, and discovery provider APIs (`OSINT_DESIGN.md`; Wikidata since Milestone 5A, RDAP since 5B). Every adapter uses the same fetcher.
+- Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, articles linked from feeds, and discovery provider APIs (`OSINT_DESIGN.md`; Wikidata since Milestone 5A, RDAP since 5B, GDELT since 5C). Every adapter uses the same fetcher.
 
 Fetched content and uploads are **untrusted input**. They are stored and parsed as data, never executed, rendered as HTML, or followed as instructions.
 
@@ -54,6 +54,7 @@ The size limit is enforced while streaming the **decoded** body, so a compressed
 | Manual URL, feed article | `text/html`, `application/xhtml+xml`, `text/plain`, `application/pdf` |
 | Feed URL | `application/rss+xml`, `application/atom+xml`, `application/xml`, `text/xml` |
 | Provider API (`api`, 5A) | `application/json`, `application/rdap+json`; the body must start with `{` or `[`; at most 5 MB |
+| Provider API with text errors (`api_text`, 5C) | as `api`, plus `text/plain` and `text/html` read as plain text only (GDELT's error line); never parsed as HTML |
 | Upload | `application/pdf`, `text/plain` |
 
 The declared `Content-Type` is not trusted alone. The body is sniffed: PDF must start with `%PDF-`; text must decode and contain no NUL bytes; HTML/XML must look like markup. A mismatch → `unsupported_content_type`.

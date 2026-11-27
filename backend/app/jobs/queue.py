@@ -21,7 +21,8 @@ MAX_RETRY_AFTER = timedelta(hours=1)
 # Kinds that run one at a time across all workers. Indexing keeps the local model busy
 # for minutes; a second indexing job would only wait for it and hold a worker thread
 # that fetches and parsing could use (RAG_DESIGN.md §5).
-SERIAL_KINDS = (JobKind.INDEX_DOCUMENT.value,)
+# GDELT allows about one search every few minutes (OSINT_DESIGN.md §1.4): one at a time.
+SERIAL_KINDS = (JobKind.INDEX_DOCUMENT.value, JobKind.DISCOVER_SEARCH.value)
 # Claims take turns on this transaction-level advisory lock, so the serial-kind check
 # sees every committed claim. A claim lasts milliseconds; the lock ends with its commit.
 CLAIM_LOCK_KEY = 0x4B6F7270  # "Korp"
@@ -45,6 +46,18 @@ class JobError(Exception):
         self.retry_after = retry_after
 
 
+class JobDeferred(Exception):
+    """Raised by a handler that could not start its work yet and sent nothing (for example
+    a provider still cooling down). The job goes back to the queue after `delay` without
+    counting the attempt, so waiting never exhausts the retries."""
+
+    def __init__(self, delay: timedelta, code: str = "deferred", detail: str = "") -> None:
+        super().__init__(f"{code}: {detail}" if detail else code)
+        self.delay = delay
+        self.code = code
+        self.detail = detail
+
+
 @dataclass(frozen=True)
 class ClaimedJob:
     id: uuid.UUID
@@ -56,6 +69,7 @@ class ClaimedJob:
     max_attempts: int
     feed_id: uuid.UUID | None = None
     inquiry_id: uuid.UUID | None = None
+    discovery_search_id: uuid.UUID | None = None
 
 
 def enqueue(
@@ -67,6 +81,7 @@ def enqueue(
     document_id: uuid.UUID | None = None,
     feed_id: uuid.UUID | None = None,
     inquiry_id: uuid.UUID | None = None,
+    discovery_search_id: uuid.UUID | None = None,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
 ) -> IngestionJob:
     """Add a job to the session. The caller commits, together with the records it targets.
@@ -78,6 +93,7 @@ def enqueue(
         document_id=document_id,
         feed_id=feed_id,
         inquiry_id=inquiry_id,
+        discovery_search_id=discovery_search_id,
         max_attempts=max_attempts,
     )
     session.add(job)
@@ -135,6 +151,7 @@ def claim(session: Session, lease: timedelta = LEASE) -> ClaimedJob | None:
             IngestionJob.max_attempts,
             IngestionJob.feed_id,
             IngestionJob.inquiry_id,
+            IngestionJob.discovery_search_id,
         )
     ).first()
     session.commit()
@@ -182,6 +199,22 @@ def retry_delay(job: ClaimedJob, error: JobError) -> timedelta:
     if error.retry_after is not None:
         delay = max(delay, min(error.retry_after, MAX_RETRY_AFTER))
     return delay
+
+
+def mark_deferred(session: Session, job: ClaimedJob, delay: timedelta) -> bool:
+    """Back to the queue after `delay`; the attempt is given back. False if the lease was
+    lost (the caller must not commit)."""
+    result = session.execute(
+        update(IngestionJob)
+        .where(_owned(job))
+        .values(
+            status=JobStatus.QUEUED.value,
+            attempts=IngestionJob.attempts - 1,
+            locked_until=None,
+            next_attempt_at=func.now() + min(delay, MAX_RETRY_AFTER),
+        )
+    )
+    return result.rowcount == 1  # type: ignore[attr-defined]
 
 
 def mark_failed(session: Session, job: ClaimedJob, error: JobError) -> bool:
