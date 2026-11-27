@@ -2,9 +2,11 @@
 
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.discovery.providers.rdap import InvalidTarget, parse_target
 
 SearchStatusValue = Literal["queued", "running", "succeeded", "failed"]
 ProviderValue = Literal["wikidata", "rdap", "gdelt"]
@@ -18,7 +20,20 @@ class WikidataParams(BaseModel):
     )
 
 
-class DiscoverySearchIn(BaseModel):
+class RdapParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _clean(value: str) -> str:
+    value = " ".join(value.split())
+    if len(value) < 2:
+        raise ValueError("query must have at least 2 characters")
+    if any(ord(ch) < 32 for ch in value):
+        raise ValueError("query must not contain control characters")
+    return value
+
+
+class WikidataSearchIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     provider: Literal["wikidata"]
@@ -28,12 +43,30 @@ class DiscoverySearchIn(BaseModel):
     @field_validator("query")
     @classmethod
     def _clean_query(cls, value: str) -> str:
-        value = " ".join(value.split())
-        if len(value) < 2:
-            raise ValueError("query must have at least 2 characters")
-        if any(ord(ch) < 32 for ch in value):
-            raise ValueError("query must not contain control characters")
+        return _clean(value)
+
+
+class RdapSearchIn(BaseModel):
+    """A domain name, a public IP address, or a URL whose host is looked up."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["rdap"]
+    query: str = Field(min_length=1, max_length=300)
+    params: RdapParams = Field(default_factory=RdapParams)
+
+    @field_validator("query")
+    @classmethod
+    def _valid_target(cls, value: str) -> str:
+        value = _clean(value)
+        try:
+            parse_target(value)  # refused before anything is sent (OSINT_DESIGN.md §13)
+        except InvalidTarget as exc:
+            raise ValueError(str(exc)) from exc
         return value
+
+
+DiscoverySearchIn = Annotated[WikidataSearchIn | RdapSearchIn, Field(discriminator="provider")]
 
 
 class DiscoveryResultRead(BaseModel):
@@ -88,6 +121,10 @@ class ProviderRead(BaseModel):
         description="Seconds until the provider may be asked again after it asked Korpus "
         "to slow down; 0 when it can be asked now."
     )
+    searches: int = Field(description="Searches sent to this provider, in all cases.")
+    last_success_at: datetime | None = Field(description="Last search that succeeded.")
+    last_failure_at: datetime | None = Field(description="Last search that failed.")
+    last_error_code: str | None = Field(description="Error code of the last failed search.")
 
 
 class ProviderList(BaseModel):

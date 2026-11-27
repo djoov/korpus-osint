@@ -35,9 +35,10 @@ ProvidersDep = Annotated[ProviderRegistry, Depends(get_providers)]
 
 
 @router.get("/discovery/providers", response_model=ProviderList)
-def list_providers(providers: ProvidersDep) -> ProviderList:
-    """The providers Korpus can query, where each sends the query, and whether it is
-    cooling down after asking Korpus to slow down."""
+def list_providers(providers: ProvidersDep, session: SessionDep) -> ProviderList:
+    """The providers Korpus can query, where each sends the query, whether it is cooling
+    down after asking Korpus to slow down, and its record in the collection log."""
+    stats = service.provider_stats(session)
     return ProviderList(
         items=[
             ProviderRead(
@@ -46,6 +47,10 @@ def list_providers(providers: ProvidersDep) -> ProviderList:
                 adapter=a.adapter,
                 sends_to=a.sends_to,
                 cooling_down_s=round(a.cooling_down_for(), 1),
+                searches=int(stats.get(a.name, {}).get("searches", 0)),  # type: ignore[call-overload]
+                last_success_at=stats.get(a.name, {}).get("last_success_at"),  # type: ignore[arg-type]
+                last_failure_at=stats.get(a.name, {}).get("last_failure_at"),  # type: ignore[arg-type]
+                last_error_code=stats.get(a.name, {}).get("last_error_code"),  # type: ignore[arg-type]
             )
             for a in providers.all()
         ]

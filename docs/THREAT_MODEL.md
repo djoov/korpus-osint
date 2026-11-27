@@ -84,7 +84,7 @@ Answers as of 2026-11-26 (after Milestone 5A), with the evidence. *Gap* is the t
 | Question | Answer | Gap | Evidence |
 |---|---|---|---|
 | Uses RAG | Yes | | |
-| Retrieval sources | Public web, uploaded files, third-party APIs (Wikidata) | | |
+| Retrieval sources | Public web, uploaded files, third-party APIs (Wikidata, RDAP) | | |
 | Retrieval access control | Partial: every query is filtered by `case_id`; no users or roles | 1 | `app/rag/retrieval.py`, ADR-0003 |
 | Retrieved content filtering | Partial: since R1 the prompt's copy of source text loses citation syntax, boundary markers, and the decline marker; instruction-like text itself is not filtered | 1 | `app/rag/prompt.py` |
 | Vector DB isolation | Partial: one local database, logical isolation by case | 1 | |
@@ -158,19 +158,20 @@ Scoring follows aimlthreats.com: `Risk = Likelihood × Impact + Control gap`, Li
 | T05 | **Case data sent to cloud models.** Question and excerpts go to Groq or Gemini. | LLM02 | AML.T0057 LLM Data Leakage (related) | Documented, explicit configuration (ADR-0007); `ollama` alone keeps everything local; every answer names its provider | 1 (accepted for the trial phase) | 5 | 3 | **16 Medium** |
 | T01 | **Indirect prompt injection through collected content.** A page, PDF, feed item, or Wikidata label carries instructions that steer the answer. | LLM01 | AML.T0051.001 LLM Prompt Injection: Indirect | System prompt marks excerpts as untrusted data; excerpts in token boundaries (R1); no tools or actions (the model can only write text); citations checked; plain-text rendering | 2 (instruction-like text not flagged; one live test, no systematic set) | 3 | 4 | **14 Medium** (was 19 before R1) |
 | T20 | **Hidden text** (CSS-hidden HTML, white or tiny PDF text) carrying instructions into the index. | LLM01, LLM08 | AML.T0068 LLM Prompt Obfuscation | trafilatura extracts main text and drops comments and scripts; whether it drops CSS-hidden text is untested | 2 (unknown) | 3 | 4 | **14 Medium** |
-| T18 | **Over-collection of personal data.** OSINT on people; no deletion. | LLM02 | — | Wikidata allowlist (public roles only), no RSS e-mail addresses, logs without query text | 1 (no deletion, `DATA_MODEL.md` Q2) | 3 | 4 | **13 Medium** |
-| T19 | **Search words disclosed to discovery providers** (Wikidata sees the names being investigated). | LLM02 (related) | — | Notice in the form; owner accepted (`OSINT_DESIGN.md` §11 Q4); generic User-Agent unless `KORPUS_CONTACT` is set | 1 | 5 | 2 | **11 Medium** |
+| T18 | **Over-collection of personal data.** OSINT on people; registration records with contact data; no deletion. | LLM02 | — | Wikidata allowlist (public roles only); RDAP keeps no contact detail, no individual, no domain registrant (`OSINT_DESIGN.md` §13); no RSS e-mail addresses; logs without query text | 1 (no deletion, `DATA_MODEL.md` Q2) | 3 | 4 | **13 Medium** |
+| T19 | **Search words disclosed to discovery providers** (Wikidata sees the names being investigated; rdap.org and the registry see the domains and addresses looked up). | LLM02 (related) | — | Notice in each form; owner accepted (`OSINT_DESIGN.md` §11 Q4); RDAP sends only the host, never the path of a pasted link; generic User-Agent unless `KORPUS_CONTACT` is set | 1 | 5 | 2 | **11 Medium** |
 | T07 | **Data at rest unencrypted** (database volume, blob store, `.env`). | LLM02 | AML.T0025 Exfiltration via Cyber Means | Local machine only; nothing listens beyond loopback | 3 | 2 | 4 | **11 Medium** |
 | T14 | **Supply chain:** a compromised package, Ollama model, or a silent cloud model change. | LLM03 | AML.T0010 AI Supply Chain Compromise | Lockfiles with hashes; embedding digest and dimension checked; answer records provider and model | 3 (no vulnerability scanning, no SBOM) | 2 | 4 | **11 Medium** |
 | T15 | **Malicious upload or page exploits a parser** (PDFium, lxml, trafilatura). | LLM05 (related) | — | Size and page limits, content sniffing, XML without DTDs or entities, PDF parsing serialized | 3 (parsers not sandboxed) | 2 | 4 | **11 Medium** |
 | T02 | **Excerpt or label forging inside the prompt.** A chunk contains `[S3] (source: …)` or `Question: …` and poses as another excerpt or as the user. Demonstrated live with `answer/1`: a forum note's false accusation was cited as the official profile (`RAG_DESIGN.md` §11.2). | LLM01 | AML.T0051.001; AML.T0067 LLM Trusted Output Components Manipulation | R1: boundaries with a per-request token, citation syntax and markers neutralized in the prompt copy, system message explains it; cited labels checked against the excerpts given. Same attack after R1: correct attribution | 1 (no systematic test set, R2) | 2 | 4 | **9 Low** (was 15 before R1) |
 | T06 | **Unauthenticated local API** reached by another local process or a browser page. | — | AML.T0049 Exploit Public-Facing Application (if ever exposed) | Loopback bind, refusal to bind elsewhere, Host check against DNS rebinding, client header against CSRF (ADR-0003) | 1 | 2 | 4 | **9 Low** |
 | T10 | **Improper output handling:** model or source text rendered as active content. | LLM05 | AML.T0077 LLM Response Rendering | Plain-text rendering everywhere, http(s)-only links with `noopener noreferrer`, no auto-loading images | 0 | 2 | 4 | **8 Low** |
-| T16 | **SSRF** through URL ingestion or redirects. | — | — | Connect-time address checks, redirect re-checks, ports 80/443, no proxy (`FETCH_POLICY.md` §1–3) | 0 | 2 | 4 | **8 Low** |
+| T16 | **SSRF** through URL ingestion or redirects, including RDAP's redirect to an arbitrary registry host. | — | — | Connect-time address checks, redirect re-checks, ports 80/443, no proxy (`FETCH_POLICY.md` §1–3); tested with an RDAP redirect to `127.0.0.1` | 0 | 2 | 4 | **8 Low** |
 | T08 | **API keys exposed** (repository, logs, prompt). | LLM02 | AML.T0082 RAG Credential Harvesting (prompt path) | `.env` git-ignored; `SecretStr`; log redaction; keys never in prompts | 1 | 2 | 3 | **7 Low** |
 | T12 | **Unbounded consumption:** huge documents, many questions, exhausted free quota. | LLM10 | AML.T0029 Denial of AI Service; AML.T0034 Cost Harvesting | Size and page limits; context budget; one indexing job at a time; free tiers without billing; fallback chain | 3 (no rate limit on questions or queue) | 2 | 2 | **7 Low** |
 | T13 | **Context window overflow** pushing out the instructions (a top finding in the tool's RAG profile). | LLM10, LLM01 | — | System prompt sent as its own message; excerpts packed into a computed budget (`select_for_prompt`); chunks ≤ 2,400 characters | 0 | 2 | 3 | **6 Low** |
 | T17 | **Embedding inversion or vector theft.** | LLM08 | AML.T0024 Exfiltration via AI Inference API | Vectors never leave the machine; no API returns them | 1 | 1 | 3 | **4 Low** |
+| T21 | **Outbound request forgery through a looked-up name.** User text becomes part of the rdap.org URL; a crafted value could add a path, a query, or a private address. | — | — | Strict parsing before the request: LDH labels or an IP via `ipaddress`, private and metadata addresses refused (422), only the host is used | 0 | 1 | 3 | **3 Low** |
 | T09 | **System prompt leakage.** | LLM07 | AML.T0056 Extract LLM System Prompt | The prompt holds no secrets and is documented | 0 | 3 | 1 | **3 Low** |
 | T11 | **Excessive agency.** | LLM06 | AML.T0053 AI Agent Tool Invocation | The model has no tools, actions, or write access | 0 | 1 | 1 | **1 Low** |
 
@@ -190,6 +191,12 @@ Scoring follows aimlthreats.com: `Risk = Likelihood × Impact + Control gap`, Li
 - **Change:** two deterministic checks in the support check (`RAG_DESIGN.md` §12). No new asset, data flow, or dependency; everything runs locally.
 - **Effect:** the attack answer of §7.1 (`answer/1`) is now rejected as unsupported even if a model misattributes again; real misattributions in summaries are marked. T04 keeps its score: its likelihood and impact are unchanged, and other kinds of wrong sentence still pass the check.
 - **Residual:** a misattributed name that is in no other excerpt (a hallucinated name) is judged only by similarity and word share; computed or rounded figures are flagged for review by design.
+
+## 7.3 Review: Milestone 5B, RDAP lookup and providers panel (2026-11-27)
+- **New flow:** the domain or address looked up goes to rdap.org and, after one redirect, to the registry (T19). Registry text (registrar and network names) enters the index (T01, inside R1's boundaries).
+- **New threat:** T21 (user input inside an outbound URL), controlled by strict parsing; tests cover private, metadata, link-local, malformed, and path-carrying input, and a redirect to `127.0.0.1`.
+- **Privacy:** RDAP answers carry e-mail, phone, and postal data for registrars and contacts, and may carry individual registrants; none is kept (T18). Tested with fixtures that contain them and in the live check.
+- **No High threat added.** Scores unchanged apart from T21 (new, Low).
 
 ## 8. Remediation backlog (proposed, needs approval)
 Ordered by risk. Each item names the threats it lowers and how it is verified.

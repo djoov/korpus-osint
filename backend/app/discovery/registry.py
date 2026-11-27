@@ -6,6 +6,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.discovery.contract import DiscoveryAdapter
 from app.discovery.limiter import ProviderLimiter
+from app.discovery.providers.rdap import RdapAdapter
 from app.discovery.providers.wikidata import WikidataAdapter
 from app.ingestion.collect import Collector
 from app.ingestion.fetcher import SafeFetcher
@@ -41,6 +42,11 @@ def build_providers(settings: Settings, fetcher: SafeFetcher) -> ProviderRegistr
             WikidataAdapter(
                 fetcher,
                 ProviderLimiter("Wikidata", settings.wikidata_min_interval_s),
+                max_wait_s=settings.discovery_max_wait_s,
+            ),
+            RdapAdapter(
+                fetcher,
+                ProviderLimiter("RDAP", settings.rdap_min_interval_s),
                 max_wait_s=settings.discovery_max_wait_s,
             ),
         ]

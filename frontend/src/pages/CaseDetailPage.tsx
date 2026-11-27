@@ -22,7 +22,7 @@ type Tab = "sources" | "discover" | "feeds" | "ask";
 /** The case's work in order: collect (sources, optionally discovery and feeds), then ask. */
 const STEPS: { id: Tab; label: string; hint: string; icon: IconName }[] = [
   { id: "sources", label: "Sources", hint: "Add and process documents", icon: "file" },
-  { id: "discover", label: "Discover", hint: "Optional: look up entities", icon: "search" },
+  { id: "discover", label: "Discover", hint: "Optional: entities, domains", icon: "search" },
   { id: "feeds", label: "Feeds", hint: "Optional: follow RSS sites", icon: "rss" },
   { id: "ask", label: "Ask", hint: "Question the evidence", icon: "chat" },
 ];

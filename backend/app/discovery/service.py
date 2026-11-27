@@ -258,3 +258,38 @@ def add_result(
         },
     )
     return source, False
+
+
+def provider_stats(session: Session) -> dict[str, dict[str, object]]:
+    """Per provider, from the collection log: searches, last success, last failure."""
+    stats: dict[str, dict[str, object]] = {}
+    rows = session.execute(
+        select(
+            DiscoverySearch.provider, func.count(), func.max(DiscoverySearch.finished_at)
+        ).group_by(DiscoverySearch.provider)
+    ).all()
+    for provider, count, _ in rows:
+        stats[provider] = {"searches": count}
+    for status_value, key in (
+        (SearchStatus.SUCCEEDED, "success"),
+        (SearchStatus.FAILED, "failure"),
+    ):
+        latest = session.execute(
+            select(DiscoverySearch.provider, func.max(DiscoverySearch.finished_at))
+            .where(DiscoverySearch.status == status_value.value)
+            .group_by(DiscoverySearch.provider)
+        ).all()
+        for provider, at in latest:
+            stats.setdefault(provider, {"searches": 0})[f"last_{key}_at"] = at
+    for provider, entry in stats.items():
+        if entry.get("last_failure_at") is not None:
+            entry["last_error_code"] = session.scalar(
+                select(DiscoverySearch.error_code)
+                .where(
+                    DiscoverySearch.provider == provider,
+                    DiscoverySearch.status == SearchStatus.FAILED.value,
+                )
+                .order_by(DiscoverySearch.finished_at.desc())
+                .limit(1)
+            )
+    return stats

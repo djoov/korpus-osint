@@ -156,3 +156,73 @@ describe("Discover", () => {
     expect(screen.queryByRole("button", { name: "Add to case" })).toBeNull();
   });
 });
+
+describe("Discover: domains and networks (RDAP)", () => {
+  const rdapSearch: DiscoverySearchDetail = {
+    ...summary,
+    id: "77777777-7777-4777-8777-777777777777",
+    provider: "rdap",
+    adapter: "rdap/0.1",
+    query: "https://www.kompas.co.id/read/berita",
+    params: {},
+    result_count: 1,
+    results: [
+      {
+        id: "88888888-8888-4888-8888-888888888888",
+        rank: 1,
+        external_id: "kompas.co.id",
+        url: "https://rdap.org/domain/kompas.co.id",
+        title: "kompas.co.id",
+        details: {
+          kind: "domain",
+          registrar: "PT Jetcoms Netindo",
+          nameservers: 4,
+          registration: "1998-01-01",
+          expiration: "2029-09-01",
+        },
+        source_id: null,
+      },
+    ],
+  };
+
+  it("looks up a domain and explains what is sent", async () => {
+    const calls = mockFetch((call: Call) => {
+      if (call.method === "POST") return json(rdapSearch, 201);
+      if (call.url.includes("/discovery/searches?")) return list([]);
+      return json({ error: { code: "not_found", message: "No." } }, 404);
+    });
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Domains & networks" }));
+    expect(screen.getByText(/Only the domain name or address is sent/)).toBeTruthy();
+    expect(screen.queryByLabelText("Search language")).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Look up who registered a domain/), {
+      target: { value: "https://www.kompas.co.id/read/berita" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Look up" }));
+
+    const results = within(await screen.findByRole("region", { name: "Search results" }));
+    expect(results.getByText("kompas.co.id")).toBeTruthy();
+    expect(results.getByText("Registrar PT Jetcoms Netindo")).toBeTruthy();
+    expect(results.getByText("Registered 1998-01-01")).toBeTruthy();
+    expect(results.getByText("4 name servers")).toBeTruthy();
+    expect(results.queryByRole("link", { name: "kompas.co.id" })).toBeNull(); // no outbound link
+    const post = calls.find((c) => c.method === "POST");
+    expect(post?.body).toEqual({ provider: "rdap", query: "https://www.kompas.co.id/read/berita" });
+  });
+
+  it("counts the searches of every provider for the step label", async () => {
+    const onCount = vi.fn();
+    mockFetch((call: Call) => {
+      if (call.url.includes("provider=wikidata")) return list([summary]);
+      if (call.url.includes("provider=rdap")) return list([summary, summary]);
+      return json({ error: { code: "not_found", message: "No." } }, 404);
+    });
+    render(
+      <MemoryRouter>
+        <DiscoverPanel caseId={caseId} archived={false} onSourcesChanged={() => {}} onCount={onCount} />
+      </MemoryRouter>,
+    );
+    await vi.waitFor(() => expect(onCount).toHaveBeenCalledWith(3));
+  });
+});

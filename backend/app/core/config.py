@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     # Discovery providers (OSINT_DESIGN.md §4): at most one request in flight per
     # provider, at least this far apart.
     wikidata_min_interval_s: float = Field(default=1.0, ge=0.2, le=60)
+    rdap_min_interval_s: float = Field(default=1.0, ge=0.2, le=60)
     # A lookup inside an API request waits at most this long for its turn.
     discovery_max_wait_s: float = Field(default=10.0, gt=0, le=120)
 

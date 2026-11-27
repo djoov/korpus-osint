@@ -111,7 +111,8 @@ describe("CaseDetailPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
 
     expect(await screen.findByRole("button", { name: "Reopen" })).toBeTruthy();
-    expect(calls.at(-1)?.url).toBe(`/api/cases/${base.id}/archive`);
+    // The page's panels load their lists in parallel, so the archive call need not be last.
+    expect(calls.some((c) => c.method === "POST" && c.url === `/api/cases/${base.id}/archive`)).toBe(true);
   });
 
   it("reports an unknown case", async () => {

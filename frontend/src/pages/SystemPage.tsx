@@ -1,9 +1,11 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import { listCases } from "../api/cases";
+import { type Provider, listProviders } from "../api/discovery";
 import { type BackendStatus, checkBackend } from "../api/health";
 import { type EmbeddingStatus, type GenerationStatus, getEmbeddingStatus, getGenerationStatus } from "../api/system";
 import { Badge } from "../components/StatusBadge";
+import { formatDateTime, formatRelative } from "../format";
 import { describeProblem } from "../problems";
 
 /** Everything Korpus depends on, in the order a question uses it: the API, the database,
@@ -58,13 +60,19 @@ export function SystemPage() {
   const [database, setDatabase] = useState<Check<number>>({ state: "checking" });
   const [embedding, setEmbedding] = useState<Check<EmbeddingStatus>>({ state: "checking" });
   const [generation, setGeneration] = useState<Check<GenerationStatus>>({ state: "checking" });
+  const [providers, setProviders] = useState<Check<Provider[]>>({ state: "checking" });
 
   const check = useCallback(() => {
     setBackend({ state: "checking" });
     setDatabase({ state: "checking" });
     setEmbedding({ state: "checking" });
     setGeneration({ state: "checking" });
+    setProviders({ state: "checking" });
     void checkBackend().then(setBackend);
+    listProviders().then(
+      (value) => setProviders({ state: "done", value: value.items }),
+      () => setProviders({ state: "error" }),
+    );
     listCases("active").then(
       (list) => setDatabase({ state: "done", value: list.total }),
       () => setDatabase({ state: "error" }),
@@ -175,6 +183,49 @@ export function SystemPage() {
             <p className="hint">A cloud model receives the question and the closest passages of the case.</p>
           )}
           {generation.state === "error" && <p className="error">Status unavailable.</p>}
+        </Card>
+
+        <Card
+          title="Discovery providers"
+          what="Outside services the Discover step can ask. Each is asked one request at a time and pauses when it asks Korpus to slow down."
+          wide
+          ok={providers.state === "checking" ? null : providers.state === "done"}
+        >
+          {providers.state === "done" && (
+            <ul className="sys-chain" aria-label="Discovery providers">
+              {providers.value.map((p) => (
+                <li key={p.name} className="sys-chain__item">
+                  <span className="sys-chain__name">
+                    {p.label} · sends to {p.sends_to}
+                  </span>
+                  <span className="sys-chain__state">
+                    {p.cooling_down_s > 0
+                      ? `Paused ${Math.ceil(p.cooling_down_s)} s at the provider's request`
+                      : p.searches === 0
+                        ? "Not used yet"
+                        : `${p.searches} ${p.searches === 1 ? "search" : "searches"}`}
+                    {p.last_success_at && (
+                      <span className="meta" title={formatDateTime(p.last_success_at)}>
+                        {" "}
+                        · last answered {formatRelative(p.last_success_at)}
+                      </span>
+                    )}
+                    {p.last_failure_at && p.last_error_code && (
+                      <span className="meta" title={formatDateTime(p.last_failure_at)}>
+                        {" "}
+                        · last failure {formatRelative(p.last_failure_at)}: {describeProblem(p.last_error_code).title}
+                      </span>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="hint">
+            The words or names looked up are sent to these services. RSS feeds are followed per case, polled
+            only when asked (Feeds step).
+          </p>
+          {providers.state === "error" && <p className="error">Status unavailable.</p>}
         </Card>
       </div>
     </section>

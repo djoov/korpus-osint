@@ -30,6 +30,32 @@ const generation = {
   without_key: ["gemini"],
   problems: [],
 };
+const providers = {
+  items: [
+    {
+      name: "wikidata",
+      label: "Wikidata",
+      adapter: "wikidata/0.1",
+      sends_to: "www.wikidata.org",
+      cooling_down_s: 0,
+      searches: 3,
+      last_success_at: "2026-11-26T10:00:00Z",
+      last_failure_at: "2026-11-26T09:00:00Z",
+      last_error_code: "provider_rate_limited",
+    },
+    {
+      name: "rdap",
+      label: "RDAP",
+      adapter: "rdap/0.1",
+      sends_to: "rdap.org",
+      cooling_down_s: 12.5,
+      searches: 0,
+      last_success_at: null,
+      last_failure_at: null,
+      last_error_code: null,
+    },
+  ],
+};
 const embedding = {
   ready: true,
   ollama_url: "http://127.0.0.1:11434",
@@ -48,6 +74,7 @@ function serve(overrides: { cases?: () => Response } = {}) {
     if (call.url === "/api/health") return json(health);
     if (call.url.includes("/system/generation")) return json(generation);
     if (call.url.includes("/system/embedding")) return json(embedding);
+    if (call.url === "/api/discovery/providers") return json(providers);
     if (call.url.startsWith("/api/cases?")) {
       return overrides.cases ? overrides.cases() : json({ items: [kase], total: 1, limit: 50, offset: 0 });
     }
@@ -172,5 +199,19 @@ describe("System page", () => {
     expect(text).toContain("Groq · openai/gpt-oss-120bcloudAnswers the next question");
     expect(text).toContain("gemma3:4b (this computer)Ready");
     expect(screen.getByText(/no API key in .env: gemini/)).toBeTruthy();
+  });
+
+  it("lists the discovery providers, where they send queries, and their record", async () => {
+    serve();
+    renderApp("/system");
+
+    const list = within(await screen.findByRole("list", { name: "Discovery providers" }));
+    const [wikidata, rdap] = list.getAllByRole("listitem");
+    expect(wikidata?.textContent).toContain("Wikidata · sends to www.wikidata.org");
+    expect(wikidata?.textContent).toContain("3 searches");
+    expect(wikidata?.textContent).toContain("last failure");
+    expect(wikidata?.textContent).toContain("The provider asked Korpus to slow down");
+    expect(rdap?.textContent).toContain("RDAP · sends to rdap.org");
+    expect(rdap?.textContent).toContain("Paused 13 s at the provider's request");
   });
 });

@@ -4,6 +4,13 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Added — RDAP domain and network lookup (Phase 5, Milestone 5B)
+- **Discover → Domains & networks:** look up who registered a domain, or who holds an IP address, through rdap.org and the responsible registry. A pasted link works; only its host is sent. A subdomain unknown to the registry falls back to its registered domain. Private and reserved addresses are refused before anything is sent.
+- **Add to case** stores an `rdap_record` source: registrar, dates, status, name servers, DNSSEC, or the network and the organization holding it. Contact details (e-mail, phone, address), individuals, and nested contacts are never stored. The rendering is indexed and cited.
+- **System page:** a Discovery providers card shows where each provider sends queries, its searches, last success and last failure, and any cool-down (`GET /api/discovery/providers` gained `searches`, `last_success_at`, `last_failure_at`, `last_error_code`).
+- `KORPUS_RDAP_MIN_INTERVAL_S`. Threat model: §7.3 review, new threat T21 (Low).
+- Case workflow: the four steps (Sources, Discover, Feeds, Ask) sit in one row (two on narrower screens); Discover has Entities and Domains & networks tabs.
+
 ### Security — names and numbers in the support check (threat model R10)
 - A cited sentence is unsupported when it uses a name that the cited passage lacks but another passage given to the model contains, or a number (two or more digits, or with a separator) the cited passage lacks. Provenance lines count as part of the passage. The check records `names_elsewhere` and `numbers_missing`; the wavy mark in the answer says which (`RAG_DESIGN.md` §12).
 - Replay over the 137 cited sentences stored on the development data: the four attack answers of R1 and two real misattributions are now flagged, no correct statement is.

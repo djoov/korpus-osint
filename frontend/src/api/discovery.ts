@@ -15,6 +15,11 @@ export interface Provider {
   sends_to: string;
   /** Seconds until the provider may be asked again; 0 when it can be asked now. */
   cooling_down_s: number;
+  /** Searches sent to this provider, in all cases. */
+  searches: number;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+  last_error_code: string | null;
 }
 
 export interface DiscoveryResult {
@@ -79,6 +84,14 @@ export function runWikidataSearch(
   );
 }
 
+/** RDAP: a domain name, a public IP address, or a URL (only its host is sent). */
+export function runRdapLookup(caseId: string, query: string): Promise<DiscoverySearchDetail> {
+  return apiRequest<DiscoverySearchDetail>(
+    `/cases/${encodeURIComponent(caseId)}/discovery/searches`,
+    { method: "POST", body: { provider: "rdap", query }, timeoutMs: SEARCH_TIMEOUT_MS },
+  );
+}
+
 export function listSearches(
   caseId: string,
   provider: ProviderName,
@@ -104,5 +117,6 @@ export function addResult(id: string): Promise<SourceSubmission> {
 
 export function detailText(result: DiscoveryResult, key: string): string | null {
   const value = result.details[key];
+  if (typeof value === "number") return String(value);
   return typeof value === "string" && value ? value : null;
 }

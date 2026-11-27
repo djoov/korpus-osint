@@ -59,7 +59,8 @@ export function pipelineStages(source: SourceDetail, doc: DocumentInfo | null, n
   const jobs = source.jobs ?? [];
   const upload = source.retrieval_method === "upload";
   // Collected through a provider's API instead of downloading a page (OSINT_DESIGN.md §6).
-  const lookup = source.retrieval_method === "wikidata_api" ? "Wikidata" : null;
+  const lookup =
+    source.retrieval_method === "wikidata_api" ? "Wikidata" : source.retrieval_method === "rdap" ? "RDAP" : null;
   const host = hostOf(source.final_url ?? source.submitted_url);
   const stages: Stage[] = [];
 
@@ -88,7 +89,7 @@ export function pipelineStages(source: SourceDetail, doc: DocumentInfo | null, n
       label: upload
         ? "Stored the original file"
         : lookup
-          ? `Looked up in ${lookup}; kept only the allowed statements`
+          ? `Looked up in ${lookup}; ${lookup === "RDAP" ? "kept the registration facts, no contact details" : "kept only the allowed statements"}`
           : `Downloaded from ${host ?? "the site"}`,
       detail: [
         doc.http_status !== null && `HTTP ${doc.http_status}`,

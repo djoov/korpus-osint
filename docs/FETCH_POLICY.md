@@ -1,7 +1,7 @@
 # Fetch Policy — Korpus
 
 - Status: **Accepted** (2026-11-11). Implemented for manual URLs in Milestone 2B (`backend/app/ingestion/`), for uploads in 2C (`backend/app/sources/upload.py`), and for feeds in 2D (`backend/app/feeds/`).
-- Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, articles linked from feeds, and discovery provider APIs (`OSINT_DESIGN.md`; Wikidata since Milestone 5A). Every adapter uses the same fetcher.
+- Applies to every server-side HTTP request Korpus makes to collect content: manual URLs, RSS feeds, articles linked from feeds, and discovery provider APIs (`OSINT_DESIGN.md`; Wikidata since Milestone 5A, RDAP since 5B). Every adapter uses the same fetcher.
 
 Fetched content and uploads are **untrusted input**. They are stored and parsed as data, never executed, rendered as HTML, or followed as instructions.
 

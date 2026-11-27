@@ -26,7 +26,7 @@ Korpus/
 │   │   ├── cases/       case model, schemas, service, router
 │   │   ├── core/        settings, logging, errors, request guards
 │   │   ├── db/          declarative base, engine/session, model registry
-│   │   ├── discovery/   OSINT discovery: adapter contract, limiter, providers (Wikidata), API
+│   │   ├── discovery/   OSINT discovery: adapter contract, limiter, providers (Wikidata, RDAP), API
 │   │   ├── feeds/       RSS/Atom feeds: model, parser, poll job, API
 │   │   ├── ingestion/   safe fetcher, robots.txt, URL policy, text extraction, job handlers
 │   │   ├── jobs/        job table, queue operations, worker threads (ADR-0006)
@@ -124,7 +124,7 @@ FastAPI's generated reference is at http://127.0.0.1:8000/docs. Requests made fr
 | POST | `/api/cases/{id}/feeds` `{"url": "…"}` | Register an RSS or Atom feed: `202` and a queued first poll, or `200` with `"duplicate": true`. Same URL rules as sources. |
 | GET | `/api/feeds/{id}` | One feed. |
 | GET | `/api/discovery/providers` | Discovery providers, the host each sends queries to, and any cool-down. |
-| POST | `/api/cases/{id}/discovery/searches` `{"provider": "wikidata", "query": "…", "params": {"language": "id"}}` | Look something up (`201`) and store the search with its results; a provider failure is a search with `status: failed`. The query is sent to the provider. |
+| POST | `/api/cases/{id}/discovery/searches` `{"provider": "wikidata", "query": "…", "params": {"language": "id"}}` or `{"provider": "rdap", "query": "kompas.co.id"}` | Look something up (`201`) and store the search with its results; a provider failure is a search with `status: failed`. The query is sent to the provider (for RDAP only the host). An RDAP query that is not a domain or a public IP is a `422`. |
 | GET | `/api/cases/{id}/discovery/searches?provider&limit&offset` | The case's searches, newest first (the collection log). |
 | GET | `/api/discovery/searches/{id}` | One search with its results; `source_id` marks results already in the case. |
 | POST | `/api/discovery/results/{id}/add` | Make a result a source (`202`, collection queued), or `200` with `"duplicate": true`. |
@@ -145,6 +145,11 @@ PDF text comes from PDFium (`pypdfium2`). Pages are joined with a form feed, whi
 1. **Discover → Entities** sends the search words to Wikidata's `wbsearchentities` (Indonesian or English) and shows up to 10 candidates with their descriptions. Several items often share a name; the user picks one.
 2. **Add to case** creates a `wikidata_entity` source and queues `fetch_source`. The job fetches the item, keeps only the allowlisted statements (for people only public roles; `OSINT_DESIGN.md` §6), fetches the labels of linked items, stores the filtered JSON, and renders the text that is indexed and cited. The text starts with "Wikidata statements (crowd-sourced, unverified)" and ends with the item URL and revision.
 3. Requests to Wikidata take turns, at least 1 s apart, and pause after Wikidata asks Korpus to slow down. Wikidata's robots.txt disallows its API for crawlers; Korpus uses it as a documented API (`FETCH_POLICY.md` §7.1).
+
+### How a domain or IP address is looked up (RDAP)
+1. **Discover → Domains & networks** takes a domain, an IP address, or a pasted link (only its host is used and sent). Private and reserved addresses are refused.
+2. Korpus asks `rdap.org`, which redirects to the responsible registry. A subdomain unknown to the registry is retried without its first label (at most twice). No record is a search with no result.
+3. **Add to case** creates an `rdap_record` source; its job fetches the record again, keeps registrar, dates, status, name servers, DNSSEC (or network, range, and holding organization), drops every contact detail, and renders the text that is indexed and cited.
 
 ### How a feed is polled
 Feeds are polled only on demand: once when registered, then whenever the user chooses **Poll now**. There is no schedule.
@@ -238,8 +243,9 @@ What is covered:
 - Frontend indexing: status through Indexing to Indexed in the list, indexed count and Retry failed indexing, chunk view with paging, progress while indexing with Fetch again still available, failure reason and Retry indexing, same-text explanation, paused notice on the case page.
 - Frontend interface: source search and status filters with counts, "Add material" switching and file drop (one file at a time), case page tabs with counts and a hidden inactive panel, breadcrumb with the case name, "Open original" link attributes, find-in-text (literal matching, current mark, next and Enter, no matches), plain-language error codes and job kinds, relative times, http(s)-only links.
 - Answering safeguards (threat model R1, R10): prompt boundaries with a per-request token, neutralized citation syntax, markers, and decline marker in source text and metadata, stored passages unchanged; names from another excerpt and missing numbers make a sentence unsupported (separators, leading zeros, list markers, single digits, provenance dates, translated names, sentence starters).
+- Discovery (5B): RDAP target parsing (domains, IDNA, IPv4/IPv6, pasted links, ports; private, metadata, link-local, malformed input refused before any request), filtering (registrar, dates, name servers, DNSSEC, network holder and country; e-mail, phone, address, individuals, nested contacts, remarks, notices dropped), rendering, redirect to the registry, subdomain fallback limited to two labels, no result on 404, 429 cool-down, malformed answers, redirect to a private address refused; end to end: lookups stored, add to case, collection without contact data, subdomain and domain as one source, provider statistics from the collection log.
 - Discovery (5A): limiter (gap, cool-down, bounded wait, one request in flight); Wikidata allowlists (people keep public roles only; personal properties, accounts, images, deprecated and unknown values dropped), time precisions, rendering, label batches of 50, `maxlag` not sent, error mapping (429 with `Retry-After`, errors with status 200, malformed answers, unreachable), robots.txt exemption only for the listed API and only for `api` fetches, contact in the User-Agent, no query text in logs; `api` fetch purpose (JSON only, size limit, `Accept` is not a conditional header); end to end: search stored with results, history, provider failure recorded and isolated from the rest of the case, validation, archived and unknown cases, add to case with "Found via", collection and indexing queued, the stored capture holds only allowlisted fields, duplicates across searches, failed collection and retry; migration `0010`.
-- Frontend: Discover step (search with language and the notice of where the query goes, results with Wikidata links, add to case then "In this case", failed search explained, read-only when archived). API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), Feeds (add, refused address, duplicate, Poll now, refresh of the sources list when a poll ends, failure reason, read-only when archived), polling that stops when work (including text extraction) is done, Retry and Fetch again.
+- Frontend: Discover step (Entities and Domains & networks tabs; search with language and the notice of where the query goes, results with Wikidata links, RDAP lookups with registration facts, add to case then "In this case", failed search explained, read-only when archived, step count across providers); system page Discovery providers card (where each sends queries, searches, last failure, cool-down). API client headers and error mapping, case list, create form, archived read-only view, unknown case, source list, source provenance, text viewer (plain text with page markers), missing file and failed job display, Add URL (submit, duplicate, rejection reasons, hidden for archived cases), Upload (multipart with the client header, checks before sending, server rejection, duplicate), Feeds (add, refused address, duplicate, Poll now, refresh of the sources list when a poll ends, failure reason, read-only when archived), polling that stops when work (including text extraction) is done, Retry and Fetch again.
 
 ## Configuration
 
@@ -266,6 +272,7 @@ Settings come from environment variables with the `KORPUS_` prefix, then the roo
 | `KORPUS_FEED_MAX_ENTRIES_PER_POLL` | `50` | Newest entries taken per poll. |
 | `KORPUS_CONTACT` | empty | URL or e-mail address appended to the User-Agent, for providers that ask for a contact (Wikimedia). |
 | `KORPUS_WIKIDATA_MIN_INTERVAL_S` | `1.0` | Minimum gap between Wikidata requests (0.2–60). |
+| `KORPUS_RDAP_MIN_INTERVAL_S` | `1.0` | Minimum gap between RDAP requests (0.2–60). |
 | `KORPUS_DISCOVERY_MAX_WAIT_S` | `10` | How long a lookup in a request waits for its provider's turn before answering `provider_rate_limited`. |
 | `KORPUS_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL: scheme, host, port only. |
 | `KORPUS_OLLAMA_ALLOW_REMOTE` | `false` | `true` permits a non-loopback Ollama. Case text is then sent to that machine. |

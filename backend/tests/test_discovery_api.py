@@ -88,6 +88,11 @@ def test_providers_say_where_queries_go(client: TestClient) -> None:
             "adapter": "wikidata/0.1",
             "sends_to": "www.wikidata.org",
             "cooling_down_s": 0.0,
+            # The collection log of an unused provider (5B; tests/test_rdap_api.py has more).
+            "searches": 0,
+            "last_success_at": None,
+            "last_failure_at": None,
+            "last_error_code": None,
         }
     ]
 
