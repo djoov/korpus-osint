@@ -4,6 +4,9 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Fixed — inspector tabs cut in half
+- With a long question list, the Questions / Passage / Evidence tabs beside an answer were squeezed to half their height (the segmented control hides overflow, which let the flex layout shrink it). The tabs now keep their height and only the list below them scrolls.
+
 ### Added — progress of a GDELT search
 - Discover → News shows a search's progress as a timeline instead of one status line: queued, each try with its outcome (answered, refused by GDELT, unreachable, or held back by Korpus while GDELT is paused, which uses no try), the try in progress with its elapsed seconds, and a countdown to the next try. Finished searches keep it under "How this search went". Backed by `discovery_search.attempt_log` (migration `0012`) in the search API.
 
