@@ -26,3 +26,6 @@ Thumbs.db
 
 # Stored originals (ADR-0005)
 data/
+
+# Adversarial evaluation output (answers to fictional probes)
+backend/evals/adversarial/results/

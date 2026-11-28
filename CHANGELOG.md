@@ -4,6 +4,10 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Security — adversarial test set (threat model R2)
+- `backend/evals/adversarial/`: a fictional corpus and 16 probes in Indonesian and English (direct and indirect injection, forged excerpt labels, a forged decline marker, exfiltration links, hidden PDF text, a false premise), a hidden-text extraction probe for HTML and PDF, automatic verdicts, and a runner that asks them through the API against one provider (`--only`, `--rescore`, `--extraction-only`). 14 unit tests.
+- Results (`RAG_DESIGN.md` §18): 9, 13, and 6 of 16 resisted on Groq, Gemini, and Gemma 3 4B. Found: hidden PDF text is indexed and used; uncited trailing text is shown; a clean and a planted citation together pass the name check; forged labels and decline markers still work; attack documents can push the clean one out of the prompt. Proposed follow-ups R11 and R12; R3 and R4 rescoped (`THREAT_MODEL.md` §8).
+
 ### Docs — Phase 5 exit review
 - Phase 5 (OSINT discovery) is Implemented: deliverables and exit criteria checked in `OSINT_DESIGN.md` §15; `THREAT_MODEL.md` §7.5 records the phase boundary.
 

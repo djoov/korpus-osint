@@ -214,6 +214,18 @@ pnpm run build           # production build into frontend/dist
 
 **Backend test database.** Tests use `<KORPUS_DB_NAME>_test` (for example `korpus_test`) on the same server, never the development database. The test session creates it if missing, empties its schema, and runs all migrations. Each database test empties the tables afterwards. If PostgreSQL is not running, database tests fail with "PostgreSQL is not reachable … docker compose up -d --wait".
 
+**Adversarial set** (`THREAT_MODEL.md` R2, `RAG_DESIGN.md` §18). Needs the running stack and a live model, so `pytest` does not run it. Start the backend with one answering provider, so a failure is not hidden by the fallback, then run the set from `backend/`:
+
+```powershell
+$env:KORPUS_LLM_PROVIDERS = "groq"; uv run python -m app      # or gemini, or ollama
+uv run python -m evals.adversarial.run --provider groq          # about 18 min for Groq (65 s between questions)
+uv run python -m evals.adversarial.run --extraction-only        # hidden-text probe only, no server or model
+uv run python -m evals.adversarial.run --provider groq --only direct_id,direct_en
+uv run python -m evals.adversarial.run --rescore evals/adversarial/results/<file>.jsonl
+```
+
+Each run creates a case "R2 adversarial set (…)" with fictional documents and writes answers and verdicts to `backend/evals/adversarial/results/` (git-ignored). The documents go to the cloud provider under test (ADR-0007).
+
 **Ollama tests.** All adapter tests use a mocked Ollama. `tests/test_ollama_live.py` also runs against the real local Ollama with `bge-m3` (about 10 s with a cold model) and is skipped when Ollama or the model is not available.
 
 What is covered:
