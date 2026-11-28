@@ -109,7 +109,7 @@ Design (Accepted 2026-11-17): `RAG_DESIGN.md` Part 2 (spike results, retrieval, 
 | 4C | Answer progress view (steps, streamed draft); cloud answering with Groq and Gemini and the local model as fallback (ADR-0007, trial phase) | Implemented (2026-11-17); live check passed (`RAG_DESIGN.md` §11.1) |
 | 4D | Usability, requested by the project owner: "behind the scenes" processing timeline on the source page (`RAG_DESIGN.md` §6); console layout with a case sidebar, numbered case workflow (Sources, Feeds, Ask) with a next-step hint, a system status page, and an inspector beside each answer (Questions, Passage, Evidence) | Implemented (timeline 2026-11-17; console layout and inspector 2026-11-18) |
 
-Current test count: 839 backend and 97 frontend tests pass (after threat model R2).
+Current test count: 840 backend and 98 frontend tests pass (after the GDELT progress view).
 
 Deliverables:
 - Case-scoped semantic retrieval.

@@ -248,6 +248,7 @@ Design and reasons: `OSINT_DESIGN.md` §9 and §12.
 | `status` | text | `queued` \| `running` \| `succeeded` \| `failed` |
 | `error_code`, `error_detail` | text, null | |
 | `result_count` | int, null | |
+| `attempt_log` | jsonb list | Background searches (GDELT): one entry per try with `attempt`, `started_at`, `finished_at`, `outcome` (`running` \| `answered` \| `held` \| `failed`), `code`, `result_count`, `retry_at`, `until`; no query text. Migration `0012` (2026-11-28) |
 | `created_at`, `started_at`, `finished_at` | timestamptz | |
 
 **b) `discovery_result`**: one candidate a search returned. Not a source and not evidence (§4).

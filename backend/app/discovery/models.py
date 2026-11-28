@@ -56,6 +56,9 @@ class DiscoverySearch(Base):
     error_code: Mapped[str | None] = mapped_column(Text)
     error_detail: Mapped[str | None] = mapped_column(Text)
     result_count: Mapped[int | None] = mapped_column(Integer)
+    # Searches that run as jobs (GDELT): one entry per try, so the interface can show what
+    # happened and what is happening now (`app/discovery/jobs.py`). No query text in it.
+    attempt_log: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

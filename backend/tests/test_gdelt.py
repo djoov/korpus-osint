@@ -381,6 +381,70 @@ def test_the_search_fails_after_the_last_attempt(
     assert len(api.requests) == MAX_ATTEMPTS
 
 
+def test_every_try_is_logged_for_the_progress_view(
+    client: TestClient,
+    db_session: Session,
+    run_job: Callable[[], bool],
+    api: GdeltApi,
+    limiter: ProviderLimiter,
+) -> None:
+    case = make_case(db_session)
+    queued = queue_search(client, case.id)
+    assert queued["attempt_log"] == []
+    url = f"/api/discovery/searches/{queued['id']}"
+
+    # Try 1: GDELT refuses.
+    api.reply = lambda _r: httpx2.Response(429, content=b"Please limit requests")
+    assert run_job()
+    (first,) = client.get(url).json()["attempt_log"]
+    assert (first["attempt"], first["outcome"], first["code"]) == (
+        1,
+        "failed",
+        "provider_rate_limited",
+    )
+    retry_at = datetime.fromisoformat(first["retry_at"])
+    assert (
+        timedelta(minutes=4, seconds=50)
+        < retry_at - datetime.fromisoformat(first["finished_at"])
+        < timedelta(minutes=5, seconds=30)
+    )
+
+    # Try 2 comes while Korpus still pauses GDELT: held back, not counted, not sent.
+    make_due(db_session)
+    sent = len(api.requests)
+    assert run_job()
+    held = client.get(url).json()["attempt_log"][-1]
+    assert (held["attempt"], held["outcome"], held["code"]) == (2, "held", "provider_rate_limited")
+    assert datetime.fromisoformat(held["until"]) > datetime.now(UTC)
+    assert len(api.requests) == sent
+
+    # Try 2 again after the pause: answered. While GDELT is asked, the try shows as running.
+    limiter.cool_down(0)
+    limiter._next_at = float("-inf")  # noqa: SLF001 (test shortcut)
+    make_due(db_session)
+    seen_while_asking: list[dict] = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        seen_while_asking.append(client.get(url).json())
+        return GdeltApi.json(ARTICLES)
+
+    api.reply = reply
+    assert run_job()
+    (during,) = seen_while_asking
+    assert during["status"] == "running"
+    assert during["attempt_log"][-1]["outcome"] == "running"
+    assert during["attempt_log"][-1]["finished_at"] is None
+
+    done = client.get(url).json()
+    assert [(e["attempt"], e["outcome"]) for e in done["attempt_log"]] == [
+        (1, "failed"),
+        (2, "held"),
+        (2, "answered"),
+    ]
+    assert done["attempt_log"][-1]["result_count"] == done["result_count"] == 2
+    assert "flood" not in str(done["attempt_log"])  # the query text is not in the log
+
+
 def test_a_rejected_query_fails_at_once(
     client: TestClient, db_session: Session, run_job: Callable[[], bool], api: GdeltApi
 ) -> None:

@@ -20,9 +20,9 @@ import {
 } from "../api/discovery";
 import { POLL_MS } from "../api/sources";
 import { formatDateTime, formatRelative, plural, safeHttpUrl } from "../format";
-import { describeProblem } from "../problems";
 import { ErrorMessage } from "./ErrorMessage";
 import { ProblemNote } from "./ProblemNote";
+import { SearchProgress } from "./SearchProgress";
 
 const LANGUAGES: { value: WikidataLanguage; label: string }[] = [
   { value: "id", label: "Bahasa Indonesia" },
@@ -178,33 +178,6 @@ const VIEWS: ProviderView[] = [
 ];
 
 /** Why a search is not done yet, in plain words. */
-function PendingNote({ search }: { search: DiscoverySearch }) {
-  if (search.status === "running") {
-    return (
-      <p className="notice" role="status">
-        {search.provider === "gdelt" ? "GDELT is searching; this takes 10 to 30 seconds." : "Searching…"}
-      </p>
-    );
-  }
-  const attempt =
-    search.attempts && search.max_attempts ? ` (attempt ${search.attempts} of ${search.max_attempts})` : "";
-  if (search.error_code && search.next_attempt_at) {
-    return (
-      <p className="notice" role="status">
-        {describeProblem(search.error_code).title}
-        {search.provider === "gdelt" ? ": GDELT is refusing requests right now" : ""}. Korpus tries again at{" "}
-        <time dateTime={search.next_attempt_at}>{formatDateTime(search.next_attempt_at)}</time>
-        {attempt}. You can leave this page.
-      </p>
-    );
-  }
-  return (
-    <p className="notice" role="status">
-      Waiting for its turn{attempt}. Searches are sent one at a time.
-    </p>
-  );
-}
-
 function SearchSummary({ search }: { search: DiscoverySearch }) {
   if (search.status === "failed") return <span className="badge badge--bad">Failed</span>;
   if (search.status !== "succeeded") return <span className="badge badge--busy">Searching</span>;
@@ -445,7 +418,7 @@ function ProviderSearch({
               {view.source}, {formatRelative(selected.created_at)}
             </span>
           </header>
-          {pending && <PendingNote search={selected} />}
+          {(pending || (selected.attempt_log?.length ?? 0) > 0) && <SearchProgress search={selected} />}
           {selected.status === "failed" && selected.error_code && (
             <ProblemNote code={selected.error_code} detail={selected.error_detail} lead="The search failed" />
           )}

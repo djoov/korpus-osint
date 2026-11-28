@@ -114,6 +114,22 @@ class DiscoveryResultRead(BaseModel):
     )
 
 
+class SearchAttempt(BaseModel):
+    """One try of a background search (GDELT)."""
+
+    attempt: int = Field(description="Which try this was; a held-back try keeps its number.")
+    started_at: datetime
+    finished_at: datetime | None = None
+    outcome: Literal["running", "answered", "held", "failed"] = Field(
+        description="running: the provider is being asked now; answered; held: Korpus did not "
+        "send it because the provider is paused after a refusal (not counted as a try); failed."
+    )
+    code: str | None = Field(default=None, description="Error code of a held or failed try.")
+    result_count: int | None = None
+    retry_at: datetime | None = Field(default=None, description="When a failed try is repeated.")
+    until: datetime | None = Field(default=None, description="When a held try is sent again.")
+
+
 class DiscoverySearchSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -135,6 +151,9 @@ class DiscoverySearchSummary(BaseModel):
     max_attempts: int | None = None
     next_attempt_at: datetime | None = Field(
         default=None, description="When a waiting search is tried next; null otherwise."
+    )
+    attempt_log: list[SearchAttempt] = Field(
+        default_factory=list, description="Background searches: every try so far, oldest first."
     )
 
 

@@ -243,6 +243,7 @@ describe("Discover: news (GDELT)", () => {
     attempts: 0,
     max_attempts: 4,
     next_attempt_at: null,
+    attempt_log: [],
     results: [],
   };
   const answered: DiscoverySearchDetail = {
@@ -293,8 +294,10 @@ describe("Discover: news (GDELT)", () => {
       fireEvent.change(screen.getByLabelText("Source country"), { target: { value: "indonesia" } });
       fireEvent.click(screen.getByRole("button", { name: "Search news" }));
 
-      // No attempt yet, so no "(attempt …)" part.
-      expect(await screen.findByText(/Waiting for its turn\. Searches are sent one at a time/)).toBeTruthy();
+      // No try yet: queued, then waiting for its turn.
+      expect(within(await screen.findByRole("list", { name: "Search progress" })).getByText("Waiting for its turn")).toBeTruthy();
+      expect(screen.getByText("Searches are sent one at a time.")).toBeTruthy();
+      expect(screen.getByText("Search queued")).toBeTruthy();
       const post = calls.find((c) => c.method === "POST");
       expect(post?.body).toEqual({
         provider: "gdelt",
@@ -318,12 +321,21 @@ describe("Discover: news (GDELT)", () => {
   });
 
   it("says when a refused search is tried again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-11-27T04:55:30Z"));
     const waiting = {
       ...queued,
       attempts: 1,
       error_code: "provider_rate_limited",
       error_detail: "GDELT asked Korpus to slow down.",
       next_attempt_at: "2026-11-27T05:00:00Z",
+      attempt_log: [
+        {
+          attempt: 1, started_at: "2026-11-27T04:54:48Z", finished_at: "2026-11-27T04:55:00Z",
+          outcome: "failed", code: "provider_rate_limited", result_count: null,
+          retry_at: "2026-11-27T05:00:00Z", until: null,
+        },
+      ],
     };
     mockFetch((call: Call) => {
       if (call.method === "POST") return json(waiting, 201);
@@ -336,9 +348,58 @@ describe("Discover: news (GDELT)", () => {
     fireEvent.change(screen.getByLabelText(/Search recent news worldwide/), { target: { value: "flood" } });
     fireEvent.click(screen.getByRole("button", { name: "Search news" }));
 
-    const note = await screen.findByText(/GDELT is refusing requests right now/);
-    expect(note.textContent).toContain("The provider asked Korpus to slow down");
-    expect(note.textContent).toContain("(attempt 1 of 4)");
-    expect(note.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-27T05:00:00Z");
+    expect(within(await screen.findByRole("list", { name: "Search progress" })).getByText("Try 1: GDELT refused the request")).toBeTruthy();
+    expect(screen.getByText("GDELT limits how often it answers.")).toBeTruthy();
+    expect(screen.getByText("12 s")).toBeTruthy(); // how long the refused try took
+    expect(within(screen.getByRole("list", { name: "Search progress" })).getByText(/^Next try \(2 of 4\) at /)).toBeTruthy();
+    expect(screen.getByText(/^In 4 min 30 s\. You can leave this page/)).toBeTruthy();
+    vi.useRealTimers();
+  });
+
+  it("shows the try in progress with its elapsed time, and a held-back try", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-11-27T05:10:20Z"));
+    try {
+      const asking = {
+        ...queued,
+        status: "running",
+        attempts: 2,
+        attempt_log: [
+          {
+            attempt: 1, started_at: "2026-11-27T04:55:00Z", finished_at: "2026-11-27T04:55:12Z",
+            outcome: "failed", code: "provider_rate_limited", result_count: null,
+            retry_at: "2026-11-27T05:00:12Z", until: null,
+          },
+          {
+            attempt: 2, started_at: "2026-11-27T05:00:12Z", finished_at: "2026-11-27T05:00:12Z",
+            outcome: "held", code: "provider_rate_limited", result_count: null,
+            retry_at: null, until: "2026-11-27T05:10:00Z",
+          },
+          {
+            attempt: 2, started_at: "2026-11-27T05:10:05Z", finished_at: null,
+            outcome: "running", code: null, result_count: null, retry_at: null, until: null,
+          },
+        ],
+      };
+      mockFetch((call: Call) => {
+        if (call.method === "POST") return json(asking, 201);
+        if (call.url.includes("/discovery/searches?")) return list([]);
+        if (call.url === `/api/discovery/searches/${queued.id}`) return json(asking);
+        return json({ error: { code: "not_found", message: "No." } }, 404);
+      });
+      renderPanel();
+      fireEvent.click(screen.getByRole("tab", { name: "News" }));
+      fireEvent.change(screen.getByLabelText(/Search recent news worldwide/), { target: { value: "flood" } });
+      fireEvent.click(screen.getByRole("button", { name: "Search news" }));
+
+      expect(within(await screen.findByRole("list", { name: "Search progress" })).getByText("Try 2 of 4: asking GDELT")).toBeTruthy();
+      expect(screen.getByText("15 s")).toBeTruthy(); // 05:10:05 → 05:10:20
+      expect(screen.getByText("Held back by Korpus")).toBeTruthy();
+      expect(screen.getByText(/This did not use a try\./)).toBeTruthy();
+      expect(screen.queryByText(/^Next try/)).toBeNull(); // a try is running, nothing to wait for
+      expect(screen.getByRole("status").textContent).toBe("Try 2 of 4: asking GDELT");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

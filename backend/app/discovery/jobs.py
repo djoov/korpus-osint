@@ -6,11 +6,16 @@ OSINT_DESIGN.md §5, §14).
 - Korpus's own limiter holding the request back (GDELT still cooling down) sends nothing,
   so the job is put back without counting the attempt (JobDeferred).
 - A refused query (`provider_query_rejected`) or another permanent error fails at once.
+
+Every try is written to `discovery_search.attempt_log` (started, finished, outcome, error
+code, when it is tried again or how long Korpus holds it back), so the interface can show
+the search's progress instead of a single status line.
 """
 
 import logging
 import time
 from datetime import timedelta
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -21,12 +26,27 @@ from app.discovery.contract import ProviderError
 from app.discovery.models import DiscoverySearch, SearchStatus
 from app.discovery.registry import ProviderRegistry
 from app.discovery.service import store_results
-from app.jobs.queue import ClaimedJob, JobDeferred, JobError
+from app.jobs.queue import ClaimedJob, JobDeferred, JobError, retry_delay
 
 logger = logging.getLogger("korpus.discovery")
 
 DEFAULT_RETRY_SCHEDULE = (timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=30))
 DEFER_FALLBACK = timedelta(minutes=1)
+
+
+def _begin_attempt(search: DiscoverySearch, attempt: int) -> None:
+    log = list(search.attempt_log or [])
+    log.append({"attempt": attempt, "started_at": utcnow().isoformat(), "outcome": "running"})
+    search.attempt_log = log  # a new list, so the JSONB change is saved
+
+
+def _end_attempt(search: DiscoverySearch, outcome: str, **fields: Any) -> None:
+    """Close the open entry, if any (a job can fail before it asked the provider)."""
+    log = list(search.attempt_log or [])
+    if not log or log[-1].get("outcome") != "running":
+        return
+    log[-1] = log[-1] | {"outcome": outcome, "finished_at": utcnow().isoformat()} | fields
+    search.attempt_log = log
 
 
 class DiscoverSearchHandler:
@@ -52,6 +72,7 @@ class DiscoverSearchHandler:
 
         search.status = SearchStatus.RUNNING.value
         search.started_at = search.started_at or utcnow()
+        _begin_attempt(search, job.attempts)
         session.commit()  # "running" is visible while GDELT takes its time
 
         started = time.monotonic()
@@ -63,10 +84,10 @@ class DiscoverSearchHandler:
                 search.status = SearchStatus.QUEUED.value
                 search.error_code = error.code
                 search.error_detail = error.detail or None
+                delay = error.retry_after or DEFER_FALLBACK
+                _end_attempt(search, "held", code=error.code, until=(utcnow() + delay).isoformat())
                 session.commit()
-                raise JobDeferred(
-                    error.retry_after or DEFER_FALLBACK, error.code, error.detail
-                ) from error
+                raise JobDeferred(delay, error.code, error.detail) from error
             if error.transient:
                 schedule = getattr(adapter, "retry_schedule", DEFAULT_RETRY_SCHEDULE)
                 wait = schedule[min(job.attempts, len(schedule)) - 1]
@@ -78,6 +99,7 @@ class DiscoverSearchHandler:
                 ) from error
             raise
         store_results(session, search, items)
+        _end_attempt(search, "answered", result_count=search.result_count)
         logger.info(
             "discovery search finished",
             extra={
@@ -99,6 +121,8 @@ class DiscoverSearchHandler:
             return
         search.error_code = error.code
         search.error_detail = error.detail or None
+        retry_at = (utcnow() + retry_delay(job, error)).isoformat() if will_retry else None
+        _end_attempt(search, "failed", code=error.code, retry_at=retry_at)
         if will_retry:
             search.status = SearchStatus.QUEUED.value  # waiting; the job has the next time
         else:

@@ -53,6 +53,21 @@ export interface DiscoverySearch {
   attempts?: number | null;
   max_attempts?: number | null;
   next_attempt_at?: string | null;
+  /** Background searches: every try so far, oldest first. */
+  attempt_log?: SearchAttempt[];
+}
+
+/** One try of a background search. `held`: Korpus did not send it because the provider is
+ * paused after a refusal; it does not count as a try. */
+export interface SearchAttempt {
+  attempt: number;
+  started_at: string;
+  finished_at: string | null;
+  outcome: "running" | "answered" | "held" | "failed";
+  code: string | null;
+  result_count: number | null;
+  retry_at: string | null;
+  until: string | null;
 }
 
 export interface DiscoverySearchDetail extends DiscoverySearch {
