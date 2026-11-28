@@ -38,3 +38,12 @@ Free cloud APIs serve much larger models much faster. The project owner asked fo
 - Answers can differ between providers for the same question; the provider is recorded so they can be compared.
 - `KORPUS_LLM_PROVIDERS=ollama` restores local-only answering without removing keys.
 - Migration `0009` adds `inquiry.llm_provider`, `llm_attempts`, `reasoning`.
+
+## Amendment 1 (2026-11-28): extraction of candidate facts (Phase 6)
+Accepted by the project owner with `INTELLIGENCE_DESIGN.md` §12 Q2.
+
+- **What is sent, in addition to decision 4:** when the investigator starts an extraction of a source, every chunk of that document's latest capture goes, one chunk per request, to the extracting provider, with the system prompt `extract/1` and the source's title, publisher, and publication date. This is the whole document, not a few excerpts. Nothing is sent for sources the investigator does not choose.
+- **Order:** its own setting `KORPUS_EXTRACT_PROVIDERS`, default `groq,gemini,ollama`, with the same chain, rests, and key handling as answering. `KORPUS_EXTRACT_PROVIDERS=ollama` keeps extraction local.
+- **Disclosure:** before a run starts, the interface names the provider that will read the document and the number of chunks; each run records its provider and model, and each candidate its extraction method.
+- **Unchanged:** quote location, support rules, dates, and every check run locally; the model's output is a candidate until a person reviews it. The trial-phase caveat of the Consequences applies with more weight, since whole documents leave the machine.
+

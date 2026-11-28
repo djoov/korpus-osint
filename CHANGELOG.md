@@ -10,6 +10,11 @@ All notable project changes should be documented here.
 ### Added — progress of a GDELT search
 - Discover → News shows a search's progress as a timeline instead of one status line: queued, each try with its outcome (answered, refused by GDELT, unreachable, or held back by Korpus while GDELT is paused, which uses no try), the try in progress with its elapsed seconds, and a countdown to the next try. Finished searches keep it under "How this search went". Backed by `discovery_search.attempt_log` (migration `0012`) in the search API.
 
+### Docs — Phase 6 design
+- `docs/INTELLIGENCE_DESIGN.md` (Accepted 2026-11-28): extraction spike with Groq, Gemini, and Gemma on 8 chunks (valid JSON 8 of 8 each; quotes found verbatim 95 %, 99 %, 92 %; wrong dates and a reversed relation from the models; instructions and forged labels became candidates). Design: extraction on demand per source; Korpus locates and checks every quote and resolves dates itself; candidates until reviewed; Findings, timeline, and NetworkX graph; milestones 6A–6D.
+- ADR-0007 Amendment 1: chosen documents may be sent whole to the extracting cloud provider, named before each run (`KORPUS_EXTRACT_PROVIDERS`).
+- `THREAT_MODEL.md` §7.7: T05 raised to 21 High, accepted by the owner for the trial phase; new T22 (association read as accusation); R3 scheduled in 6A.
+
 ### Security — adversarial test set (threat model R2)
 - `backend/evals/adversarial/`: a fictional corpus and 16 probes in Indonesian and English (direct and indirect injection, forged excerpt labels, a forged decline marker, exfiltration links, hidden PDF text, a false premise), a hidden-text extraction probe for HTML and PDF, automatic verdicts, and a runner that asks them through the API against one provider (`--only`, `--rescore`, `--extraction-only`). 14 unit tests.
 - Results (`RAG_DESIGN.md` §18): 9, 13, and 6 of 16 resisted on Groq, Gemini, and Gemma 3 4B. Found: hidden PDF text is indexed and used; uncited trailing text is shown; a clean and a planted citation together pass the name check; forged labels and decline markers still work; attack documents can push the clean one out of the prompt. Proposed follow-ups R11 and R12; R3 and R4 rescoped (`THREAT_MODEL.md` §8).

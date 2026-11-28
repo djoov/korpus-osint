@@ -19,7 +19,7 @@ An ADR records a significant architecture or technology decision: what was decid
 | [0004](0004-local-postgres-pgvector-docker-compose.md) | Run PostgreSQL + pgvector locally with Docker Compose | Accepted | 2026-11-11 |
 | [0005](0005-local-content-addressed-file-storage.md) | Local content-addressed file storage | Accepted | 2026-11-11 |
 | [0006](0006-postgres-job-queue-in-process-worker.md) | PostgreSQL job table with an in-process worker | Accepted | 2026-11-11 |
-| [0007](0007-cloud-answer-generation.md) | Free cloud models answer questions, with the local model as fallback | Accepted (trial phase) | 2026-11-17 |
+| [0007](0007-cloud-answer-generation.md) | Free cloud models answer questions, with the local model as fallback | Accepted (trial phase); amended 2026-11-28 for extraction | 2026-11-17 |
 
 ## Template
 

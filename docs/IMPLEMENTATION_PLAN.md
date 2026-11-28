@@ -152,7 +152,16 @@ Exit criteria:
 - Source attribution is preserved.
 
 ## Phase 6 — Intelligence processing
-Status: Planned
+Status: In progress
+
+Design (Accepted 2026-11-28): `INTELLIGENCE_DESIGN.md` (extraction spike with Groq, Gemini, and Gemma; on-demand extraction per source; quotes located and checked by Korpus; dates resolved by Korpus; data model; review, timeline, graph; milestones 6A–6D; decisions Q1–Q9, all accepted as drafted; Q2 amends ADR-0007).
+
+| Milestone | Scope | Status |
+|---|---|---|
+| 6A | Tables, `extract_document` job, prompt `extract/1`, quote location and support rules, dates, R3 flags, API, Extract on the source page | Planned |
+| 6B | Findings step: review, edit, merge | Planned |
+| 6C | Timeline | Planned |
+| 6D | Relationship graph (NetworkX) | Planned |
 
 Deliverables:
 - Candidate entity extraction.
