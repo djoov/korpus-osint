@@ -5,7 +5,7 @@
 - Deciders: Project owner (no login for the MVP); browser-attack mitigations proposed alongside
 
 ## Context
-The PRD lists the authentication model as an open decision, and `CLAUDE.md` requires authorization on case and evidence endpoints. The MVP targets one investigator working on their own machine (PRD "Primary user", MVP scope "Complex enterprise permissions" out of scope). Building login, sessions, and user management now would delay the core provenance and RAG work without protecting a real multi-user scenario.
+The PRD lists the authentication model as an open decision, and `ENGINEERING_RULES.md` requires authorization on case and evidence endpoints. The MVP targets one investigator working on their own machine (PRD "Primary user", MVP scope "Complex enterprise permissions" out of scope). Building login, sessions, and user management now would delay the core provenance and RAG work without protecting a real multi-user scenario.
 
 ## Decision
 1. The MVP has **no user accounts and no login**. All cases belong to the single local user.
@@ -22,7 +22,7 @@ The PRD lists the authentication model as an open decision, and `CLAUDE.md` requ
 - **Static API token in `.env`**: simple, but the browser UI would need the token, which then lives in frontend code or local storage and adds little over the loopback boundary.
 
 ## Consequences
-- The `CLAUDE.md` rule "Enforce authorization on case and evidence endpoints" is satisfied in the MVP by the network boundary plus the controls above, not by per-user checks.
+- The `ENGINEERING_RULES.md` rule "Enforce authorization on case and evidence endpoints" is satisfied in the MVP by the network boundary plus the controls above, not by per-user checks.
 - Korpus must not be deployed to a shared or public host under this ADR. Any of these triggers a new ADR: remote access, a second user, or a hosted deployment.
 - Adding users later requires a migration that adds owner columns and assigns existing cases to the first user. Keeping `case_id` on every case-owned table (see `DATA_MODEL.md`) keeps that change mechanical.
 - Other local processes on the same machine can reach the API. That is accepted for the MVP.

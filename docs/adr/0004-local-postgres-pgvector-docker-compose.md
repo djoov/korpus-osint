@@ -10,7 +10,7 @@ Phase 1 needs PostgreSQL; Phase 3 needs the pgvector extension in the same datab
 - pgvector has no official Windows binaries. Building it requires Visual Studio C++ build tools and `nmake`, and must be repeated for every PostgreSQL or pgvector upgrade.
 - Docker Desktop 29.5 with Compose v5 is installed and running. Port 5432 is free.
 
-`CLAUDE.md` requires an ADR before introducing new infrastructure. The architecture prefers local-first processing; a cloud database would move case data across the privacy boundary.
+`ENGINEERING_RULES.md` requires an ADR before introducing new infrastructure. The architecture prefers local-first processing; a cloud database would move case data across the privacy boundary.
 
 ## Decision
 1. **Only the database runs in Docker.** Backend, frontend, and Ollama keep running natively. Ollama in particular stays native for direct GPU access.

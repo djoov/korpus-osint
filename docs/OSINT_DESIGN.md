@@ -3,7 +3,7 @@
 - Status: **Accepted** (2026-11-26; proposed 2026-11-24), for Phase 5. The project owner accepted every proposal in §11 (Q1–Q7) as drafted.
 - Scope: how Korpus searches outside providers (GDELT, Wikidata, RDAP), how results become sources, how providers are rate-limited and logged, and which OpenOSINT modules fit Korpus. It answers `DATA_MODEL.md` §7 Q4 and extends `FETCH_POLICY.md` to API calls.
 
-Discovery and RAG stay separate pipelines (`CLAUDE.md`). Discovery only *finds* candidate material. Once the user adds a result, it goes through the existing source → fetch → parse → index path, unchanged.
+Discovery and RAG stay separate pipelines (`ENGINEERING_RULES.md`). Discovery only *finds* candidate material. Once the user adds a result, it goes through the existing source → fetch → parse → index path, unchanged.
 
 ## 1. Spike results (2026-11-24, this machine)
 Measured against the live services, not assumed. The scripts were throwaway and are not in the repository.
@@ -60,7 +60,7 @@ Three runs, 27 requests in about 40 minutes:
 **Assessment:** the API works and its format is stable, but from this machine it currently allows about **one search every several minutes**, and it may refuse more. GDELT is usable only as a best-effort, slow provider, not as an interactive search.
 
 ### 1.5 GDELT steady-limit check (2026-11-27, §11 Q7)
-One request every 10 minutes, a different English query each time, 25 records, 3 days. Planned: 13 requests over two hours. **Stopped after 6 requests** (05:28 UTC) by Claude Code because the machine was low on memory; it was not restarted. The first request came after about 12 hours without any GDELT request from this machine.
+One request every 10 minutes, a different English query each time, 25 records, 3 days. Planned: 13 requests over two hours. **Stopped after 6 requests** (05:28 UTC) by the development environment because the machine was low on memory; it was not restarted. The first request came after about 12 hours without any GDELT request from this machine.
 
 | # | Time (UTC) | Answer | Articles | Seconds |
 |---|---|---|---|---|

@@ -12,7 +12,7 @@ Free cloud APIs serve much larger models much faster. The project owner asked fo
 2. During the trial phase there is no privacy restriction on what is sent. This is revisited when Korpus is used seriously or when asked.
 3. Free tiers only.
 
-`CLAUDE.md` asks for local-first processing and for cloud use to be explicit, configured, and disclosed. This ADR records the trial-phase exception and keeps the second part: cloud use needs an API key in `.env`, the data sent is documented here, and every answer shows who wrote it.
+`ENGINEERING_RULES.md` asks for local-first processing and for cloud use to be explicit, configured, and disclosed. This ADR records the trial-phase exception and keeps the second part: cloud use needs an API key in `.env`, the data sent is documented here, and every answer shows who wrote it.
 
 ## Decision
 1. **Providers.** Groq and Google Gemini through their OpenAI-compatible chat APIs (`app/rag/cloud.py`), one adapter for both. Base URLs are fixed in code (`https://api.groq.com/openai/v1`, `https://generativelanguage.googleapis.com/v1beta/openai`), because the API key is sent to them.

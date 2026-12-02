@@ -1,4 +1,4 @@
-# Korpus — Claude Code Instructions
+# Korpus — Engineering Rules
 
 ## Project identity
 Korpus is an AI-powered Investigative Intelligence Platform. It helps users organize investigations, collect information from authorized public sources, analyze documents and claims, reconstruct timelines, explore entity relationships, and prepare source-grounded reports.

@@ -5,7 +5,7 @@
 - Deciders: Project owner
 
 ## Context
-`CLAUDE.md` and `docs/TECH_STACK.md` approve Python 3.12 for the backend. The primary development machine (Windows 11) has only Python 3.14 installed, so the approved version must be installed without disturbing the system Python.
+`ENGINEERING_RULES.md` and `docs/TECH_STACK.md` approve Python 3.12 for the backend. The primary development machine (Windows 11) has only Python 3.14 installed, so the approved version must be installed without disturbing the system Python.
 
 The documentation does not yet name a Python package manager. The backend also needs reproducible dependency installs so that test results are comparable across runs and machines.
 

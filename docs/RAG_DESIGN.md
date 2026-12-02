@@ -45,7 +45,7 @@ Why about 280–380 tokens (prose about 280, technical English about 380, §1): 
 | Setting | Default | Notes |
 |---|---|---|
 | `KORPUS_OLLAMA_URL` | `http://127.0.0.1:11434` | |
-| `KORPUS_OLLAMA_ALLOW_REMOTE` | `false` | A non-loopback Ollama URL is refused unless this is set: case text would leave the machine (`CLAUDE.md`: cloud and remote processing must be explicit) |
+| `KORPUS_OLLAMA_ALLOW_REMOTE` | `false` | A non-loopback Ollama URL is refused unless this is set: case text would leave the machine (`ENGINEERING_RULES.md`: cloud and remote processing must be explicit) |
 | `KORPUS_EMBEDDING_MODEL` | `bge-m3` | |
 | `KORPUS_EMBEDDING_DIMENSION` | `1024` | Must match the response and the database column; a mismatch stops indexing with `dimension_mismatch` |
 | `KORPUS_OLLAMA_TIMEOUT_S` | `180` | Covers the cold start |

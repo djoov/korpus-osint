@@ -7,7 +7,7 @@ Korpus uses a modular client-server architecture. The React frontend communicate
 ![Korpus system architecture](../Korpus%20System%20Architecture%20Infographic.png)
 
 The infographic in the repository root (`Korpus System Architecture Infographic.png`) is the reference picture. Where the implementation differs, on purpose:
-- **Parsing** belongs to ingestion (`app/ingestion`), not to the RAG engine: OSINT acquisition and RAG retrieval are separate pipelines (`CLAUDE.md`).
+- **Parsing** belongs to ingestion (`app/ingestion`), not to the RAG engine: OSINT acquisition and RAG retrieval are separate pipelines (`ENGINEERING_RULES.md`).
 - **Storage** is used by every component, not only after intelligence processing: sources are stored as soon as they are collected, and RAG reads from storage.
 - **Evidence vault** is the content-addressed file store (ADR-0005) together with each capture's provenance in PostgreSQL (URL, collection time, SHA-256, extracted text).
 - **Cloud LLMs:** Groq and Gemini answer questions when their API keys are set, with local Ollama as the fallback (ADR-0007, trial phase). Only the question and the excerpts given to the model are sent; every answer names its provider.

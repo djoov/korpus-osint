@@ -55,5 +55,8 @@ cd frontend; pnpm install --frozen-lockfile; pnpm run dev   # http://127.0.0.1:5
 ```
 Details in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
+## License
+MIT, see [`LICENSE`](LICENSE). Third-party services Korpus can call (Wikidata, RDAP, GDELT, Groq, Gemini) keep their own terms.
+
 ## Guiding rule
 Every important finding should be traceable to its source, and uncertainty must remain visible.

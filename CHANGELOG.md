@@ -56,7 +56,7 @@ All notable project changes should be documented here.
 
 ### Added — threat modelling
 - `docs/THREAT_MODEL.md`: AI/ML threat model benchmarked against aimlthreats.com (its eight-section questionnaire answered for Korpus with evidence, its risk formula), with identifiers checked against OWASP Top 10 for LLM Applications 2025 and MITRE ATLAS v5.6.0. 20 threats scored; highest: indirect prompt injection through collected content (T01), RAG poisoning (T03), misinformation (T04), cloud data disclosure (T05, accepted), excerpt label forging (T02). Remediation backlog R1–R9 awaits approval.
-- Process: threat review in every design document and milestone (`CLAUDE.md` workflow and definition of done, `IMPLEMENTATION_PLAN.md`).
+- Process: threat review in every design document and milestone (`ENGINEERING_RULES.md` workflow and definition of done, `IMPLEMENTATION_PLAN.md`).
 - Recorded limits of the tool: its generated report did not reflect the answers entered (they reset between pages), and some ATLAS labels it shows differ from MITRE ATLAS.
 
 ### Added — Wikidata discovery (Phase 5, Milestone 5A)
@@ -229,7 +229,7 @@ All notable project changes should be documented here.
 - `docs/DATA_MODEL.md` (Accepted): Source vs Document distinction, provenance chain, tables per phase, decisions on open questions.
 - `.gitattributes` enforcing LF line endings.
 - Initial product and engineering documentation package.
-- Documentation workflow rules in `CLAUDE.md` (docs as primary reference, ADRs, changelog, feature status).
+- Documentation workflow rules in `ENGINEERING_RULES.md` (docs as primary reference, ADRs, changelog, feature status).
 - ADR process and index in `docs/adr/README.md`.
 - ADR-0001: backend uses Python 3.12 managed with uv.
 - ADR-0002: standalone repository, `backend/` + `frontend/` layout, pnpm, `/api` prefix with Vite dev proxy.
@@ -248,7 +248,7 @@ All notable project changes should be documented here.
 - Backend settings file moved from `backend/.env` to the repository-root `.env` (ADR-0004); `KORPUS_DB_PASSWORD` is now required.
 - `POST`/`PUT`/`PATCH`/`DELETE` without `X-Korpus-Client` now return `403`, including on routes that do not exist.
 - A non-loopback `KORPUS_HOST` now stops startup instead of only logging a warning.
-- `CLAUDE.md` approved stack lists SQLAlchemy 2 + Alembic; `docs/TECH_STACK.md` lists Alembic, psycopg 3, React Router, Vitest, uv, and pnpm.
+- `ENGINEERING_RULES.md` approved stack lists SQLAlchemy 2 + Alembic; `docs/TECH_STACK.md` lists Alembic, psycopg 3, React Router, Vitest, uv, and pnpm.
 - Phases 0 and 1 marked Implemented in `docs/IMPLEMENTATION_PLAN.md`; README shows current status and quick start with Docker.
 
 ### Removed
