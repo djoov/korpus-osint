@@ -154,13 +154,13 @@ Exit criteria:
 ## Phase 6 — Intelligence processing
 Status: In progress
 
-Design (Accepted 2026-11-28): `INTELLIGENCE_DESIGN.md` (extraction spike with Groq, Gemini, and Gemma; on-demand extraction per source; quotes located and checked by Korpus; dates resolved by Korpus; data model; review, timeline, graph; milestones 6A–6D; decisions Q1–Q9, all accepted as drafted; Q2 amends ADR-0007).
+Design (Accepted 2026-11-28): `INTELLIGENCE_DESIGN.md` (extraction spike with Groq, Gemini, and Gemma; on-demand extraction per source; quotes located and checked by Korpus; dates resolved by Korpus; data model; review, timeline, graph; milestones 6A–6D; decisions Q1–Q9, all accepted as drafted; Q2 amends ADR-0007; Q10–Q12 added the same day after a review of a real case: no private addresses, minors masked, local-only cases, a three-lane timeline).
 
 | Milestone | Scope | Status |
 |---|---|---|
-| 6A | Tables, `extract_document` job, prompt `extract/1`, quote location and support rules, dates, R3 flags, API, Extract on the source page | Planned |
-| 6B | Findings step: review, edit, merge | Planned |
-| 6C | Timeline | Planned |
+| 6A | Tables (with case flags), `extract_document` job, prompt `extract/1`, quote location and support rules, dates, private-address filter, R3 flags, local-only routing, API, Extract on the source page | Planned |
+| 6B | Findings step: review, edit, merge, minor and public-role marks, masking | Planned |
+| 6C | Timeline with three lanes (incident, reporting, official action) | Planned |
 | 6D | Relationship graph (NetworkX) | Planned |
 
 Deliverables:

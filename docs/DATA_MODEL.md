@@ -178,7 +178,7 @@ Implemented in Phase 4A (migration `0007`, `RAG_DESIGN.md` §10-13).
 Conversation threads (multi-turn) are not modelled yet. Each inquiry stands alone.
 
 ### 5.7 Intelligence records (Phase 6, sketch)
-To be refined before Phase 6. These shared rules are fixed now because they come from the product principles:
+Refined in `INTELLIGENCE_DESIGN.md` §6 (accepted 2026-11-28), which also adds `investigation_case.involves_minors` and `local_only`. To be refined before Phase 6. These shared rules are fixed now because they come from the product principles:
 
 - Every record has `case_id`, `origin` (`machine` \| `human`), `extraction_method` (model + prompt version, null for human), `review_status` (`unreviewed` \| `accepted` \| `rejected` \| `edited`), and `reviewed_at`.
 - Machine-created records start `unreviewed`, and the UI labels them as candidates.

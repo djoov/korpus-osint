@@ -4,6 +4,13 @@ All notable project changes should be documented here.
 
 ## [Unreleased]
 
+### Docs — explainer for the public
+- `docs/explainer/korpus-explainer.html` and its PDF (16 pages, Indonesian): what Korpus is and is not, how it works step by step, a walk-through with a real case (minors by initials, no addresses), current status, strengths, weaknesses, child and personal-data protection, a dedicated threat-modelling chapter (risk map, top threats in plain language, R2 results, backlog), roadmap, and glossary. Printed with headless Chrome; no new dependency.
+
+### Docs — Phase 6: children, addresses, local-only cases
+- `INTELLIGENCE_DESIGN.md` Q10–Q12, accepted after a review of a real case (§15): no private addresses extracted; cases marked as involving minors show people by initials outside the source page; a local-only flag per case keeps answering and extraction on the machine; a timeline with three lanes (incident, reporting, official action). Proposals beyond Phase 6 recorded (public discourse analysis, patterns across cases, reports for those who can act).
+- `THREAT_MODEL.md` §7.8: new T23 (doxxing that enables vigilantism) 17 Medium; an anticipated threat for the proposed discourse analysis.
+
 ### Fixed — inspector tabs cut in half
 - With a long question list, the Questions / Passage / Evidence tabs beside an answer were squeezed to half their height (the segmented control hides overflow, which let the flex layout shrink it). The tabs now keep their height and only the list below them scrolls.
 

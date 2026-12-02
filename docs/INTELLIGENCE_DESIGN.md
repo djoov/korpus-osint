@@ -1,6 +1,6 @@
 # Intelligence Processing Design — Korpus
 
-- Status: **Accepted** (2026-11-28; proposed the same day), for Phase 6. The project owner accepted every proposal in §12 (Q1–Q9) as drafted; Q2 is recorded as Amendment 1 of ADR-0007.
+- Status: **Accepted** (2026-11-28; proposed the same day), for Phase 6. The project owner accepted every proposal in §12 (Q1–Q9) as drafted; Q2 is recorded as Amendment 1 of ADR-0007. Q10–Q12 (children and private addresses, local-only cases, a three-lane timeline) were added and accepted the same day after a review of a real case (§15).
 - Scope: how Korpus proposes candidate entities, claims, events, and relationships from a case's documents; how every candidate is tied to a located quote; how the investigator reviews them; the timeline and the relationship graph. It refines `DATA_MODEL.md` §5.7 (sketch) and answers FR-06, FR-07, and FR-08 (`PRD.md`).
 
 Extraction reads documents that are already collected and parsed. It is a third pipeline beside acquisition and retrieval: it neither fetches nor answers questions. Everything it writes is a **candidate** until a person accepts it, and nothing it writes feeds retrieval as source material.
@@ -74,6 +74,16 @@ Resolved by Korpus from `date_text` and the source's publication date, in Indone
 - Relative wording ("last week", "kemarin" when ambiguous, "musim tanam lalu") → no date, precision `unknown`, wording kept.
 - Without a publication date, only explicit dates resolve.
 
+### 5.5 Children and private addresses (Q10)
+The trigger was a real case (§15): news named four children in conflict with the law and the housing estate of one family; a live stream repeated the location and a crowd attacked the house. Korpus must not make that easier.
+- **No private addresses.** The prompt forbids home addresses and residences of private persons. Deterministically, Korpus drops a location entity that looks like an address (street, housing estate, block, house number, RT/RW: `Jl.`, `Jalan`, `Perumahan`, `Gang`, `Blok`, `No.`, `RT`, `RW`, `Street`, `Road`, `Avenue`, `Estate`) and a relationship between a person and a place whose relation is about living there (`tinggal`, `rumah`, `alamat`, `kediaman`, `lives`, `resides`, `home`, `address`). Counted as `private_address`. Cities, districts, schools, and institutions stay.
+- **Minors.** A case can be marked **involves minors** (`investigation_case.involves_minors`). In such a case every person entity is shown by initials ("S.", "C.A.N.") in Findings, the timeline, the graph, and every export or report, unless a reviewer marks the person as acting in a public role (a police spokesperson, a member of parliament). Quotes shown in those views mask the same names. The source text and the source page keep the original, since they are the evidence: the investigator's own reading is not masked, what leaves Korpus is.
+- An entity can be marked **minor** by a reviewer in any case (`entity.is_minor`), which masks it everywhere outside the source page. The model may propose it when the text gives an age under 18 or calls the person a child (`anak`, `siswi`, `pelajar`, `ABH`); it stays a proposal until reviewed.
+- Legal basis noted for the reviewer: Indonesian Law 11/2012 on the juvenile justice system (art. 19: the identity of children in criminal cases must not be published) and Law 27/2022 on personal data protection.
+
+### 5.6 Local-only cases (Q11)
+A case can be marked **local only** (`investigation_case.local_only`). Answering and extraction in that case use the local model whatever `KORPUS_LLM_PROVIDERS` and `KORPUS_EXTRACT_PROVIDERS` say; no case text goes to a cloud provider. Discovery providers still see search words as before (T19), with the form's notice. Marking a case as involving minors proposes local only (a default the investigator can change, with a warning).
+
 ## 6. Data model (refines `DATA_MODEL.md` §5.7)
 Shared columns on `entity`, `claim`, `event`, `relationship`: `case_id`, `origin` (`machine` | `human`), `extraction_method` (provider, model, prompt version; null for human), `review_status` (`unreviewed` | `accepted` | `rejected` | `edited`), `reviewed_at`, `machine_values` (jsonb, the original values once edited), `created_at`, `updated_at`.
 
@@ -81,10 +91,11 @@ Shared columns on `entity`, `claim`, `event`, `relationship`: `case_id`, `origin
 |---|---|
 | `extraction_run` | `id`, `case_id`, `document_id`, `status` (`queued` \| `running` \| `succeeded` \| `partial` \| `failed`), `provider`, `model`, `prompt_version`, `chunks_total`, `chunks_done`, `chunks_failed`, `kept` (jsonb counts per type), `dropped` (jsonb counts per reason), `error_code`, `started_at`, `finished_at` |
 | `evidence_span` | `id`, `case_id`, `document_id`, `chunk_id` (null after re-indexing), `char_start`, `char_end`, `quote`, `instruction_like` (bool, §12 Q8); unique per (`document_id`, `char_start`, `char_end`) |
-| `entity` | `name`, `entity_type` (`person` \| `organization` \| `location` \| `other`), `aliases` text[], `wikidata_qid` null |
+| `investigation_case` (added columns) | `involves_minors` bool default false, `local_only` bool default false (§5.5, §5.6) |
+| `entity` | `name`, `entity_type` (`person` \| `organization` \| `location` \| `other`), `aliases` text[], `wikidata_qid` null, `is_minor` bool (proposed by the model, set by a reviewer), `public_role` bool (set by a reviewer; not masked) |
 | `entity_mention` | `entity_id`, `evidence_span_id`, `extraction_run_id`, `name_as_written` |
 | `claim` | `statement`, `speaker_text` null, `attributed_to_entity_id` null, `assessment` (`unassessed` \| `corroborated` \| `disputed`; only a person sets it) |
-| `event` | `description`, `date_text` null, `date_start` null, `date_end` null, `date_precision` (`day` \| `month` \| `year` \| `unknown`), `date_inferred` (bool), `date_conflict` (bool) |
+| `event` | `description`, `date_text` null, `date_start` null, `date_end` null, `date_precision` (`day` \| `month` \| `year` \| `unknown`), `date_inferred` (bool), `date_conflict` (bool), `event_kind` (`incident` \| `official_action` \| `public_reaction` \| `other`; proposed by the model, reviewable) |
 | `relationship` | `subject_entity_id`, `object_entity_id`, `relation_text` (as written in the source's language) |
 | `claim_evidence`, `event_evidence`, `relationship_evidence` | record id, `evidence_span_id`, `extraction_run_id` |
 
@@ -98,10 +109,12 @@ A machine-made record without an evidence span is refused at write time. There i
 A relationship with the same endpoints and relation, or an event with the same normalized description and date, found again adds an evidence row to the existing record. Two events a person merges with different dates keep both dates visible and set `date_conflict`.
 
 ## 7. Review (FR-06)
-A **Findings** step in the case workflow (after Ask), with tabs Entities, Claims, Events, Relationships. Every row shows: the candidate label, the quote with its source and a link that opens the passage highlighted (as citations do), the extraction method, and the R3 flag when the quote is instruction-like. Actions: **Accept**, **Reject**, **Edit** (keeps the machine's values), and for entities **Merge**. Filters: review status, source, type. No bulk accept (§12 Q6). The source page lists its extraction runs and their counts.
+A **Findings** step in the case workflow (after Ask), with tabs Entities, Claims, Events, Relationships. Every row shows: the candidate label, the quote with its source and a link that opens the passage highlighted (as citations do), the extraction method, and the R3 flag when the quote is instruction-like. Actions: **Accept**, **Reject**, **Edit** (keeps the machine's values), for entities **Merge**, **Minor**, and **Public role** (§5.5). Filters: review status, source, type. No bulk accept (§12 Q6). The source page lists its extraction runs and their counts.
 
 ## 8. Timeline (FR-07)
 Events of the case on a vertical timeline by `date_start`, grouped by precision (a month-precision event sits at the start of its month with its precision shown). Inferred dates carry a mark; events without a date are listed apart; conflicting dates show both. Each event shows its quote and source. Unreviewed events are labelled as candidates; rejected ones are hidden. A person can correct a date (stored as an edit).
+
+**Three lanes (Q12).** To answer "did anything happen before it went viral?" with evidence, the timeline has three lanes: **incident** (events of kind `incident`), **reporting** (the publication dates of the case's sources: the first report, and how many reports per day), and **official action** (events of kind `official_action`: police, prosecutors, courts, schools, ministries). Events of kind `public_reaction` (viral posts, protests, crowds) appear in the reporting lane. The view states the intervals it can measure ("first report 1 day after the incident; first official action 1 day after the first report"), each with the quotes and sources behind it, and says what it cannot know: a source collection is never complete, and an earlier report may simply not be in the case.
 
 ## 9. Relationship graph (FR-08)
 - **NetworkX** (already the approved graph library, `TECH_STACK.md`; added to the backend's dependencies) builds the case graph from entities and relationships (accepted, and unreviewed unless filtered out), computes a layout (`spring_layout` with a fixed seed so it does not jump between visits) and simple measures (degree, connected components).
@@ -119,6 +132,7 @@ The God's Eye View review (2026-11-28) suggested a map of a case's places. It ne
 - **Wrong or reversed extraction** (T04): support rules (§5.3); dates by Korpus (§5.4); the quote beside every candidate; Gemma's measured errors recorded here.
 - **New T22, association read as accusation:** a graph of people and "suspected of" relations can be read as an accusation or defame a private person. Controls: relations as written by the source, candidate labels, the fixed notice, no derived "risk" or centrality ranking presented as importance.
 - **Personal data** (T18): news names victims and private individuals. Names only as written, no attributes beyond the quote, rejected records hidden; deletion (R9) becomes more pressing.
+- **New T23, doxxing that enables vigilantism:** extraction could collect where the people in a case live, or a graph could expose children. Controls: no private addresses (§5.5), minors masked outside the source page, local-only cases (§5.6).
 - **Consumption** (T12): on demand, chunk count shown before starting, one run at a time, cloud gaps for free-tier quotas.
 
 ## 12. Decisions (accepted 2026-11-28)
@@ -134,14 +148,17 @@ The God's Eye View review (2026-11-28) suggested a map of a case's places. It ne
 | Q7 | Graph | NetworkX layout on the server, SVG in the browser, no new frontend dependency |
 | Q8 | R3 (flag instruction-like text) | Implement it in 6A, since extraction turns instructions into candidates (§1 finding 3) |
 | Q9 | Map of places (God's Eye View idea) | Not in Phase 6; a Phase 7 proposal with an ADR (§10) |
+| Q10 | Children and private addresses | No private addresses extracted; cases can be marked as involving minors, and minors are shown by initials outside the source page (§5.5) |
+| Q11 | Cases that must stay on the machine | A local-only flag per case overrides the provider settings for answering and extraction (§5.6) |
+| Q12 | "Did it have to go viral?" | A timeline with three lanes (incident, reporting, official action) and the intervals between them, with their limits (§8) |
 
 ## 13. Milestones
 
 | Milestone | Scope |
 |---|---|
-| 6A | Tables and migration, `extract_document` job, prompt `extract/1`, validation, quote location, support rules, dates, R3 flags, API, Extract on the source page with progress and counts; live check on development data with each provider |
-| 6B | Findings step: candidates by type, quote and passage, accept, reject, edit, merge entities |
-| 6C | Timeline |
+| 6A | Tables and migration (with the case flags), `extract_document` job, prompt `extract/1`, validation, quote location, support rules, dates, private-address filter, `event_kind`, R3 flags, local-only routing for answering and extraction, API, Extract on the source page with progress and counts; live check on development data with each provider and on public news of the case in §15 (local only, minors masked) |
+| 6B | Findings step: candidates by type, quote and passage, accept, reject, edit, merge entities, minor and public-role marks, masking |
+| 6C | Timeline with three lanes and intervals |
 | 6D | Relationship graph with NetworkX |
 
 Exit criteria (`IMPLEMENTATION_PLAN.md`): every extracted item links to supporting source material; unreviewed machine output is clearly labelled; conflicting dates and claims remain visible.
@@ -150,4 +167,17 @@ Exit criteria (`IMPLEMENTATION_PLAN.md`): every extracted item links to supporti
 - Unit: validation, quote location (exact, normalized, missing), every support rule with the spike's failures as cases ("IRGC", "Trump"), date resolution (Indonesian and English, weekday agreement, publication-year boundary), entity normalization and repeats, R3 patterns.
 - Job: fake providers returning valid, invalid, and partial output; partial runs; re-runs; GPU gate.
 - API and UI: start a run, progress, review actions, merge, timeline order, graph payload limits.
+- Children and addresses: address patterns in Indonesian and English (kept: cities, schools; dropped: estates, streets, house numbers), residence relations, masking in every view and export, the local-only override.
 - Live: the 8 spike chunks and one owner document per provider, counted like the calibration; the R2 corpus as an adversarial check (no instruction-quoted candidate without the R3 flag).
+
+## 15. Case review that led to Q10–Q12 (2026-11-28)
+The owner asked for a review of Korpus against a real Indonesian case: a 17-year-old student in Malang died after an assault by four other students (25 November 2026); police named the four as children in conflict with the law on 27 November; on the night of 27–28 November a crowd surrounded the home of one family after a TikTok live stream spread its location, and two police cars were burned. Public news, read on 28 November.
+- **Information drift:** the story as retold said the house was burned; the sources say two police cars were burned and the house was pelted. Motives differ between outlets. This is what citations, claim comparison, and the conflict marks are for.
+- **Doxxing:** several outlets printed the children's full names and the family's housing estate. A tool that extracts people and places would collect exactly that. Hence §5.5.
+- **"Does it have to go viral?":** answerable only with dates from sources, which is what the three-lane timeline does (§8), within the limits of what has been collected.
+
+### Beyond Phase 6 (proposals, not approved)
+Recorded so later design starts from them; each needs its own design, ADR, and threat review.
+- **Public discourse analysis** (for example comments steering opinion on a viral case): only through official platform APIs or files the investigator imports, with provenance. Korpus shows aggregate patterns (near-identical comments clustered by embeddings, bursts in time, hashtag networks) and never labels an individual account as a "buzzer"; account names pseudonymized by default (Law 27/2022). Anticipated threat: the same tool used to dismiss genuine voices as coordinated.
+- **Patterns across cases:** a collection of cases compared on dates and outcomes (for example time from incident to official action in bullying cases), from news and official documents.
+- **Reports for those who can act** (Phase 7): chronology, sources, method, and limits, with minors masked, for child-protection bodies, legal aid, ombudsman, journalists, or investigators.
